@@ -13,11 +13,12 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      // autoUpdate (not 'prompt'): when a new build is deployed, the service
-      // worker installs it and the page refreshes to it on next load instead of
-      // silently serving the old cached bundle until the user clicks a banner.
-      // This was the cause of changes appearing to "not update".
-      registerType: 'autoUpdate',
+      // 'prompt' (not 'autoUpdate'): a new build INSTALLS in the background but
+      // does NOT reload the page on its own. main.jsx decides when to apply it
+      // (only after the app has been backgrounded a while) so a quick app-switch
+      // never reloads mid-use. autoUpdate was reloading on every tab refocus,
+      // which lost the user's place every time they came back to the app.
+      registerType: 'prompt',
       includeAssets: ['favicon.svg', 'favicon.ico', 'apple-touch-icon-180x180.png'],
       manifest: {
         name: 'Stryde',
@@ -58,7 +59,10 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api/],
         cleanupOutdatedCaches: true,
-        skipWaiting: true,
+        // skipWaiting false: the new worker WAITS until main.jsx explicitly
+        // applies it (updateServiceWorker(true)). With skipWaiting:true it would
+        // activate + claim immediately, defeating the deferred-reload control.
+        skipWaiting: false,
         clientsClaim: true,
       },
     }),

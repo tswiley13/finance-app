@@ -1,14 +1,25 @@
-import { StrictMode, useEffect } from 'react'
+import { StrictMode, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import './index.css'
 import App from './App.jsx'
 
-// Auto-update: when a new build is deployed, activate it and reload immediately
-// instead of waiting for the user to tap an "Update available" banner. This is
-// what prevents the stale-cached-build problem (an old layout or old pay-period
-// logic lingering on the device after a deploy).
+// How long the app must have been backgrounded before we're allowed to apply a
+// pending update (which reloads the page). A quick app-switch — glancing at a
+// text, copying a number from another app — is far shorter than this, so coming
+// right back NEVER reloads and you keep your place. Leaving the app for a while
+// (or a cold start) is when a new build actually gets picked up.
+const UPDATE_APPLY_AFTER_HIDDEN_MS = 15 * 60 * 1000 // 15 minutes
+
+// Update strategy (why this is deferred, not immediate):
+//   - We still want to avoid the stale-cached-build problem (an old layout or
+//     old pay-period logic lingering after a deploy).
+//   - But reloading the instant a new build is detected reloaded the page on
+//     every single app-switch, losing the user's place. So: detect updates in
+//     the background, but only APPLY (reload) when it won't interrupt — i.e.
+//     when the app regains focus after being hidden long enough, or on a cold
+//     start. registerType is 'prompt', so nothing reloads unless we say so.
 function PwaAutoUpdate() {
   const {
     needRefresh: [needRefresh],
@@ -17,9 +28,8 @@ function PwaAutoUpdate() {
     onRegisteredSW(_swUrl, registration) {
       if (!registration) return
       const check = () => registration.update().catch(() => {})
-      // Re-check for a newer build hourly, and whenever the app regains focus
-      // (iOS PWAs don't reliably check on their own, so a long-open app would
-      // otherwise sit on a stale build).
+      // Re-check for a newer build hourly (iOS PWAs don't reliably check on
+      // their own). This only DETECTS; it never reloads on its own.
       setInterval(check, 60 * 60 * 1000)
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') check()
@@ -27,11 +37,27 @@ function PwaAutoUpdate() {
     },
   })
 
+  const hiddenAtRef = useRef(null)
+  const needRefreshRef = useRef(false)
+  needRefreshRef.current = needRefresh
+
   useEffect(() => {
-    // A new build is ready → activate it and reload. (skipWaiting/clientsClaim
-    // are already on, so this swaps to the new assets in one reload.)
-    if (needRefresh) updateServiceWorker(true)
-  }, [needRefresh, updateServiceWorker])
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now()
+        return
+      }
+      // Became visible. Apply a pending update only if we were away long enough
+      // that a reload won't feel like we interrupted the user.
+      const hiddenFor = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0
+      hiddenAtRef.current = null
+      if (needRefreshRef.current && hiddenFor >= UPDATE_APPLY_AFTER_HIDDEN_MS) {
+        updateServiceWorker(true) // posts SKIP_WAITING, then reloads to new build
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [updateServiceWorker])
 
   return null
 }
