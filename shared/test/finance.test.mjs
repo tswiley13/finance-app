@@ -145,6 +145,22 @@ assert.equal(Number(afterRows[0].endBalance.toFixed(2)), 339.31,
 assert.equal(getPeriodTransferGroups(afterRows[0], afterCtx).every((g) => g.done), true,
   "group reports done, so the tile hides");
 
+// Partial transfer: only the still-unfunded remainder keeps hitting primary.
+// $500 moved of $1268.71 owed -> $768.71 still has to leave the primary balance.
+const halfXferCtx = { ...ctx, transfers: { billsacct: 500 } };
+const halfXferRows = enrichBreakdown(getPayPeriodBreakdown(halfXferCtx), halfXferCtx);
+assert.equal(Number(halfXferRows[0].billsForEndBalance.toFixed(2)), 768.71,
+  "partial transfer nets down the bills still owed from primary");
+assert.equal(
+  Number(halfXferRows[0].endBalance.toFixed(2)),
+  Number((afterRows[0].endBalance - 768.71).toFixed(2)),
+  "partial transfer lands between no-transfer and full-transfer end balances");
+// Over-transferring never drops the balance below the full-transfer floor.
+const overXferCtx = { ...ctx, transfers: { billsacct: 99999 } };
+const overXferRows = enrichBreakdown(getPayPeriodBreakdown(overXferCtx), overXferCtx);
+assert.equal(Number(overXferRows[0].billsForEndBalance.toFixed(2)), 0,
+  "transferring more than owed still clamps the primary outflow at zero");
+
 console.log("✓ current-period transfer tests passed");
 
 // ── "Got Paid" visibility ────────────────────────────────────────────────────

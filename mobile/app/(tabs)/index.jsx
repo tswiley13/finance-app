@@ -334,39 +334,29 @@ function PeriodCard({ row, open, onToggle, d, run }) {
                   <View style={{ marginTop: 8, backgroundColor: "rgba(96,165,250,0.06)", borderRadius: 10, padding: 10 }}>
                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                       <Text style={{ color: "#60A5FA", fontSize: 10, fontWeight: "700", letterSpacing: 0.6 }}>MOVE TO</Text>
-                      {row.isCurrent && (
-                        <Text style={{ color: c.textFaint, fontSize: 10 }}>
-                          {moves.every((g) => (d.transfers[g.key] || 0) >= g.amount) ? "✓ All moved" : "Tap to check off"}
-                        </Text>
-                      )}
-                    </View>
-                    {moves.map((g, j) => {
-                      const done = row.isCurrent && (d.transfers[g.key] || 0) >= g.amount;
-                      const RowWrap = row.isCurrent ? Pressable : View;
-                      return (
-                      <RowWrap
-                        key={j}
-                        onPress={row.isCurrent ? () => run(() => (done
-                          ? undoTransfer(d.userId, periodKey, g.key)
-                          : recordTransfer(d.userId, periodKey, g.key, g.amount))) : undefined}
-                        style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 4 }}
-                      >
-                        <View style={{ flexDirection: "row", alignItems: "center", flex: 1, gap: 6 }}>
-                          {row.isCurrent && (
-                            <Ionicons
-                              name={done ? "checkmark-circle" : "ellipse-outline"}
-                              size={15}
-                              color={done ? c.positive : c.textFaint}
-                            />
-                          )}
-                          <Text style={{ color: done ? c.textFaint : c.text, fontSize: 13, textDecorationLine: done ? "line-through" : "none" }}>
-                            {g.name}{g.isSavings ? " · savings" : ""}
+                      {row.isCurrent && (() => {
+                        const allDone = moves.every((g) => (d.transfers[g.key] || 0) + 0.01 >= g.amount);
+                        const leftTotal = moves.reduce((sm, g) => sm + Math.max(0, g.amount - (d.transfers[g.key] || 0)), 0);
+                        return (
+                          <Text style={{ color: allDone ? c.positive : c.textFaint, fontSize: 10 }}>
+                            {allDone ? "✓ All moved" : `$${Math.round(leftTotal).toLocaleString()} left to move`}
                           </Text>
-                        </View>
-                        <Text style={{ color: done ? c.textFaint : "#60A5FA", fontSize: 13, fontVariant: ["tabular-nums"], textDecorationLine: done ? "line-through" : "none" }}>${Math.round(g.amount).toLocaleString()}</Text>
-                      </RowWrap>
-                      );
-                    })}
+                        );
+                      })()}
+                    </View>
+                    {moves.map((g, j) => (
+                      <MoveRow
+                        key={j}
+                        name={g.name}
+                        isSavings={g.isSavings}
+                        needed={g.amount}
+                        transferred={d.transfers[g.key] || 0}
+                        isCurrent={row.isCurrent}
+                        onSave={(amt) => run(() => amt > 0
+                          ? recordTransfer(d.userId, periodKey, g.key, amt)
+                          : undoTransfer(d.userId, periodKey, g.key))}
+                      />
+                    ))}
                     {checking && checking.amount > 0 && (
                       <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
                         <Text style={{ color: c.textMuted, fontSize: 13 }}>Paid from checking</Text>
@@ -584,6 +574,73 @@ function SubTile({ label, value, color, prefix = "" }) {
       <Text style={[mono, { color, fontSize: 13 }]}>
         {prefix}${Math.abs(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
       </Text>
+    </View>
+  );
+}
+
+// One "Move to <account>" row with a partial-transfer amount. The user logs how
+// much they've actually moved; the row shows what's still left. `onSave(amount)`
+// persists the new amount (0 clears it).
+function MoveRow({ name, isSavings, needed, transferred, isCurrent, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const moved = Math.min(transferred || 0, needed);
+  const remaining = Math.max(0, needed - moved);
+  const done = remaining < 0.01 && needed > 0;
+  const money = (n) => `$${Math.round(n).toLocaleString()}`;
+
+  function commit() {
+    const val = Math.max(0, Math.min(parseFloat(draft) || 0, needed));
+    onSave(val);
+    setEditing(false);
+    setDraft("");
+  }
+
+  if (editing && isCurrent) {
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, gap: 8 }}>
+        <Text style={{ color: c.text, fontSize: 13, flex: 1 }} numberOfLines={1}>{name}</Text>
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          keyboardType="decimal-pad"
+          autoFocus
+          placeholder={`moved of ${money(needed)}`}
+          placeholderTextColor={c.textFaint}
+          style={{ width: 128, color: c.text, fontSize: 13, backgroundColor: "#0D1117", borderWidth: 1, borderColor: "rgba(96,165,250,0.4)", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6 }}
+        />
+        <Pressable onPress={commit} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, backgroundColor: "rgba(96,165,250,0.15)" }}>
+          <Text style={{ color: "#60A5FA", fontSize: 12, fontWeight: "700" }}>Save</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, gap: 8 }}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: done ? c.textFaint : c.text, fontSize: 13, textDecorationLine: done ? "line-through" : "none" }}>
+          {name}{isSavings ? " · savings" : ""}
+        </Text>
+        {isCurrent && transferred > 0 && (
+          <Text style={{ color: done ? c.positive : c.textFaint, fontSize: 10, marginTop: 2 }}>
+            {done ? `✓ ${money(needed)} moved` : `${money(moved)} moved · ${money(remaining)} left`}
+          </Text>
+        )}
+      </View>
+      <Text style={[mono, { color: done ? c.textFaint : "#60A5FA", fontSize: 13 }]}>
+        {money(isCurrent ? remaining : needed)}
+      </Text>
+      {isCurrent && (
+        <>
+          <Pressable onPress={() => { setDraft(transferred ? String(transferred) : ""); setEditing(true); }} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, borderWidth: 1, borderColor: "rgba(96,165,250,0.4)", backgroundColor: "rgba(96,165,250,0.1)" }}>
+            <Text style={{ color: "#60A5FA", fontSize: 11, fontWeight: "700" }}>{transferred > 0 ? "Edit" : "Log"}</Text>
+          </Pressable>
+          <Pressable onPress={() => onSave(done ? 0 : needed)} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, borderWidth: 1, borderColor: done ? "rgba(74,222,128,0.4)" : "rgba(255,255,255,0.12)", backgroundColor: done ? "rgba(74,222,128,0.12)" : "transparent" }}>
+            <Text style={{ color: done ? c.positive : c.textMuted, fontSize: 11, fontWeight: "700" }}>{done ? "✓" : "All"}</Text>
+          </Pressable>
+        </>
+      )}
     </View>
   );
 }

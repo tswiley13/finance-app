@@ -544,41 +544,52 @@ export function getBillsForEndBalance(item, ctx) {
   const periodKey = item.period.start_date;
   const isCurrent = item.isCurrentPeriod;
 
-  // Unpaid totals per account, for the current-period transfer check.
+  // CURRENT period only: unpaid totals per non-primary "bills" account. Money
+  // moved into these accounts (a WTMG transfer FROM primary) has already left
+  // the live primary balance, so only the still-unfunded remainder should be
+  // subtracted again. A partial transfer covers part of the total; whatever is
+  // left still has to come out of primary.
   const unpaidByAcct = {};
   if (isCurrent) {
     item.bills.forEach((b) => {
       if (isBillSkipped(skippedBillPeriods, b.id, periodKey)) return;
       if (isBillPaidInPeriod(billPayments, b.id, periodKey)) return;
       if (!b.account_id) return;
-      unpaidByAcct[b.account_id] = (unpaidByAcct[b.account_id] || 0) + (b.amount || 0);
+      const acct = accounts.find((a) => a.id === b.account_id);
+      if (!acct || acct.is_accumulating) return;
+      if (acct.is_primary) return;
+      unpaidByAcct[b.account_id] =
+        (unpaidByAcct[b.account_id] || 0) + getBillPeriodCost(billPayments, b, periodKey);
     });
   }
 
-  return item.bills
+  // Direct outflow: bills paid from primary / no account, plus every bill on a
+  // FUTURE period (no transfer is modelled there — the bill itself is the
+  // outflow). Non-primary bills-account bills on the CURRENT period are handled
+  // by the per-account netting below, so they're skipped here.
+  let total = item.bills
     .filter((b) => {
       if (isBillSkipped(skippedBillPeriods, b.id, periodKey)) return false;
-      // Paid bills are excluded only for the CURRENT period, where the live bank
-      // balance already reflects the payment. A future period's start is a
-      // projection that does NOT reflect payments — a bill is money that leaves
-      // your spending whether or not you've paid it yet, so pre-funding one
-      // early must not inflate the projected end balance.
       if (isCurrent && isBillPaidInPeriod(billPayments, b.id, periodKey)) return false;
       if (b.account_id) {
         const acct = accounts.find((a) => a.id === b.account_id);
         if (acct?.is_accumulating) return false;
         const isPrimary = acct?.is_primary && !acct?.is_accumulating;
-        if (!isPrimary && isCurrent) {
-          const transferred = transfers[b.account_id] || 0;
-          const totalForAcct = unpaidByAcct[b.account_id] || 0;
-          if (transferred >= totalForAcct) return false;
-        }
+        if (!isPrimary && isCurrent) return false; // netted per-account below
       }
       return true;
     })
-    // Use the real amount paid for bills settled at a custom amount, so a
-    // future period's projected end balance reflects what actually left.
     .reduce((sum, b) => sum + getBillPeriodCost(billPayments, b, periodKey), 0);
+
+  // Add back only the un-transferred remainder of each bills account.
+  if (isCurrent) {
+    Object.keys(unpaidByAcct).forEach((acctId) => {
+      const transferred = transfers[acctId] || 0;
+      total += Math.max(0, unpaidByAcct[acctId] - transferred);
+    });
+  }
+
+  return total;
 }
 
 /**

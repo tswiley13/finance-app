@@ -184,6 +184,79 @@ function PlaidLinkOpener({ token, onSuccess, onExit }) {
   return null;
 }
 
+// A single "Move to <account>" row with a partial-transfer amount. The user
+// records how much they've actually moved; the row shows what's still left.
+// `transferred` is the saved amount; `onSave(amount)` persists a new amount.
+function MoveRow({ name, isSavings, needed, transferred, isCurrent, onSave, fmt }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const moved = Math.min(transferred || 0, needed);
+  const remaining = Math.max(0, needed - moved);
+  const done = remaining < 0.01 && needed > 0;
+
+  function commit() {
+    const val = Math.max(0, Math.min(parseFloat(draft) || 0, needed));
+    onSave(val);
+    setEditing(false);
+  }
+
+  const money = (n) => `$${fmt(n)}`;
+
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: "1px solid rgba(255,255,255,0.04)", gap: "10px" }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: "13px", color: done ? "#6E7681" : "#F0F6FC", textDecoration: done ? "line-through" : "none" }}>
+          {name}{isSavings ? " · savings" : ""}
+        </div>
+        {isCurrent && (transferred > 0 || editing) && (
+          <div style={{ fontSize: "10px", color: done ? "#4ADE80" : "#8B8FA8", marginTop: "2px" }}>
+            {done ? `✓ ${money(needed)} moved` : `${money(moved)} moved · ${money(remaining)} left`}
+          </div>
+        )}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        {/* The headline number: what's still left to move (or the full amount
+            when nothing's been recorded yet). */}
+        <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: done ? "#6E7681" : "#60A5FA", whiteSpace: "nowrap" }}>
+          {money(isCurrent ? remaining : needed)}
+        </span>
+        {isCurrent && (
+          editing ? (
+            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+              <span style={{ fontSize: "11px", color: "#8B8FA8" }}>moved</span>
+              <input
+                type="number" inputMode="decimal" autoFocus
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commit}
+                onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") setEditing(false); }}
+                placeholder={String(Math.round(needed))}
+                style={{ width: "72px", padding: "4px 6px", fontSize: "12px", fontFamily: "'DM Mono', monospace", background: "#0D1117", border: "1px solid rgba(96,165,250,0.4)", borderRadius: "5px", color: "#F0F6FC" }}
+              />
+            </div>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+              <button
+                onClick={() => { setDraft(transferred ? String(transferred) : ""); setEditing(true); }}
+                style={{ fontSize: "11px", fontWeight: 600, padding: "3px 9px", borderRadius: "5px", cursor: "pointer", border: "1px solid rgba(96,165,250,0.4)", background: "rgba(96,165,250,0.12)", color: "#60A5FA" }}
+              >
+                {transferred > 0 ? "Edit" : "Log"}
+              </button>
+              <button
+                onClick={() => onSave(done ? 0 : needed)}
+                title={done ? "Clear" : "Mark fully moved"}
+                style={{ fontSize: "11px", fontWeight: 600, padding: "3px 9px", borderRadius: "5px", cursor: "pointer", border: done ? "1px solid rgba(74,222,128,0.4)" : "1px solid rgba(255,255,255,0.12)", background: done ? "rgba(74,222,128,0.12)" : "transparent", color: done ? "#4ADE80" : "#8B8FA8" }}
+              >
+                {done ? "✓ All" : "All"}
+              </button>
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
 function PlaidConnectButton({ userId, onSuccess, updateMode = false, label }) {
   const [linkToken, setLinkToken] = useState(null);
   const [fetching, setFetching] = useState(false);
@@ -2672,51 +2745,47 @@ function Dashboard() {
         // This prevents double-subtracting when the user pre-funds their bills account
         // before the new period starts (the primary balance is already lower from the transfer).
 
-        // Pre-compute unpaid bill totals per account for the current-period transfer check.
+        // CURRENT period: unpaid totals per non-primary "bills" account. Money
+        // moved into those accounts (a transfer FROM primary) has already left
+        // the live primary balance, so only the still-unfunded remainder is
+        // subtracted again. A partial transfer covers part of the total; the
+        // rest still has to come out of primary.
         const unpaidTotalByAcct = {};
         if (isCurrent) {
           item.bills.forEach(b => {
             if (skippedBillPeriods.has(`${b.id}-${periodKey}`)) return;
             if (isBillPaidInPeriod(b.id, periodKey)) return;
             if (!b.account_id) return;
-            unpaidTotalByAcct[b.account_id] = (unpaidTotalByAcct[b.account_id] || 0) + (b.amount || 0);
+            const acct = accounts.find(a => a.id === b.account_id);
+            if (!acct || acct.is_accumulating || acct.is_primary) return;
+            unpaidTotalByAcct[b.account_id] = (unpaidTotalByAcct[b.account_id] || 0) + getBillPeriodCost(b, periodKey);
           });
         }
 
-        const billsForEndBalance = item.bills
+        // Direct outflow: primary / no-account bills, plus every bill on a FUTURE
+        // period. Non-primary bills-account bills on the CURRENT period are netted
+        // per-account below, so they're skipped here.
+        let billsForEndBalance = item.bills
           .filter(b => {
             if (skippedBillPeriods.has(`${b.id}-${periodKey}`)) return false;
-            // Paid bills are excluded only for the CURRENT period (its live balance
-            // already reflects the payment). A future period's start is a projection
-            // that doesn't — a bill is money leaving whether or not it's marked paid,
-            // so pre-funding one early must not inflate the projected end balance.
             if (isCurrent && isBillPaidInPeriod(b.id, periodKey)) return false;
             if (b.account_id) {
               const acct = accounts.find(a => a.id === b.account_id);
-              // Accumulating accounts (e.g. escrow) are funded gradually via separate
-              // contribution logic, not by subtracting the full bill each period.
               if (acct?.is_accumulating) return false;
               const isPrimary = acct?.is_primary && !acct?.is_accumulating;
-              if (!isPrimary) {
-                // Bills assigned to a non-primary "bills" account are funded by a WTMG
-                // transfer FROM primary. For the CURRENT period, the live primary balance
-                // already reflects that transfer once it's recorded — so exclude these
-                // bills only after the transfer is confirmed to avoid double-counting.
-                //
-                // For FUTURE periods, no transfer is modeled and the running balance is
-                // the whole money pool, so the bill IS the outflow — always subtract it.
-                if (isCurrent) {
-                  const transferred = transfers[b.account_id] || 0;
-                  const totalForAcct = unpaidTotalByAcct[b.account_id] || 0;
-                  if (transferred >= totalForAcct) return false;
-                }
-              }
+              if (!isPrimary && isCurrent) return false; // netted per-account below
             }
             return true;
           })
-          // Use the real amount paid for bills settled at a custom amount, so a
-          // future period's projected end balance reflects what actually left.
           .reduce((sum, b) => sum + getBillPeriodCost(b, periodKey), 0);
+
+        // Add back only the un-transferred remainder of each bills account.
+        if (isCurrent) {
+          Object.keys(unpaidTotalByAcct).forEach(acctId => {
+            const transferred = transfers[acctId] || 0;
+            billsForEndBalance += Math.max(0, unpaidTotalByAcct[acctId] - transferred);
+          });
+        }
 
         const endBalance = startBalance + pendingIncome - billsForEndBalance;
         runningBalance = endBalance;
@@ -3053,37 +3122,28 @@ function Dashboard() {
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
                             <span style={{ fontSize: "9px", color: "#60A5FA", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600" }}>Move to</span>
                             {item.isCurrent && (() => {
-                              const allDone = moves.every((g) => (transfers[g.key] || 0) + 0.001 >= g.amount);
+                              const allDone = moves.every((g) => (transfers[g.key] || 0) + 0.01 >= g.amount);
+                              const leftTotal = moves.reduce((s, g) => s + Math.max(0, g.amount - (transfers[g.key] || 0)), 0);
                               return moves.length > 0 ? (
-                                <span style={{ fontSize: "9px", color: allDone ? "#4ADE80" : "#6E7681", letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: "600" }}>
-                                  {allDone ? "✓ All moved" : "Tap to check off"}
+                                <span style={{ fontSize: "9px", color: allDone ? "#4ADE80" : "#8B8FA8", letterSpacing: "0.06em", textTransform: "uppercase", fontWeight: "600" }}>
+                                  {allDone ? "✓ All moved" : `$${fmt(leftTotal)} left to move`}
                                 </span>
                               ) : null;
                             })()}
                           </div>
                           {moves.map((g, j) => {
                             const periodKey = item.period.start_date;
-                            const done = item.isCurrent && (transfers[g.key] || 0) + 0.001 >= g.amount;
                             return (
-                              <div key={j} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "5px 0", borderBottom: "1px solid rgba(255,255,255,0.04)", gap: "10px" }}>
-                                <span style={{ fontSize: "13px", color: done ? "#6E7681" : "#F0F6FC", textDecoration: done ? "line-through" : "none" }}>{g.name}{g.isSavings ? " · savings" : ""}</span>
-                                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                                  <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: done ? "#6E7681" : "#60A5FA" }}>${fmt(g.amount)}</span>
-                                  {item.isCurrent && (
-                                    <button
-                                      onClick={() => done ? unmarkMoveDone(g.key, periodKey) : markMoveDone(g.key, g.amount, periodKey)}
-                                      style={{
-                                        fontSize: "11px", fontWeight: 600, padding: "3px 9px", borderRadius: "5px", cursor: "pointer",
-                                        border: done ? "1px solid rgba(74,222,128,0.4)" : "1px solid rgba(96,165,250,0.4)",
-                                        background: done ? "rgba(74,222,128,0.12)" : "rgba(96,165,250,0.12)",
-                                        color: done ? "#4ADE80" : "#60A5FA", minWidth: "62px",
-                                      }}
-                                    >
-                                      {done ? "✓ Moved" : "Mark moved"}
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
+                              <MoveRow
+                                key={j}
+                                name={g.name}
+                                isSavings={g.isSavings}
+                                needed={g.amount}
+                                transferred={transfers[g.key] || 0}
+                                isCurrent={item.isCurrent}
+                                fmt={fmt}
+                                onSave={(amt) => amt > 0 ? markMoveDone(g.key, amt, periodKey) : unmarkMoveDone(g.key, periodKey)}
+                              />
                             );
                           })}
                           {checking && checking.amount > 0 && (
