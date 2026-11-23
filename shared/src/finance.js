@@ -717,7 +717,7 @@ export function getMonthlyProjection(rows, ctx) {
   // For the common single-account user this is always 0 (no transfers), so the
   // tiles still read exactly availableNow + income - billsRemaining.
   const current = rows.find((r) => r.isCurrent);
-  const fundedThisPeriod = current ? getFundedBillTotal(current, ctx) : 0;
+  const fundedThisPeriod = current ? getFundedBillTotal(current, ctx, monthEndDate) : 0;
 
   // Savings: what's held now, and what it projects to at the end of the window
   // if the scheduled "pay yourself" transfers are followed.
@@ -740,29 +740,37 @@ export function getMonthlyProjection(rows, ctx) {
  * that has left primary but is still sitting in the bills account waiting to pay
  * those bills — so it shouldn't count against primary spending twice.
  */
-export function getFundedBillTotal(item, ctx) {
+export function getFundedBillTotal(item, ctx, monthEnd = null) {
   const { accounts = [], billPayments = {}, skippedBillPeriods, transfers = {} } = ctx;
   if (!item.isCurrentPeriod) return 0;
   const periodKey = item.period.start_date;
+  const pStart = new Date(periodKey + "T00:00:00");
+  const pEnd = new Date(item.period.end_date + "T23:59:59");
   const remaining = (b) => (b.amount || 0) - getBillPaidAmount(billPayments, b.id, periodKey);
 
-  // Unpaid total per account, to decide whether the transfer fully covers it.
+  // Unpaid total per non-primary bills account. When monthEnd is given, only
+  // bills due on or before it count — so the money credited back never exceeds
+  // this month's bills (keeps "Available This Month" from over-counting a
+  // transfer that also covers next month's bills sitting in the same account).
   const unpaidByAcct = {};
-  item.bills.forEach((b) => {
-    if (isBillSkipped(skippedBillPeriods, b.id, periodKey)) return;
-    if (isBillPaidInPeriod(billPayments, b.id, periodKey)) return;
-    if (!b.account_id) return;
-    unpaidByAcct[b.account_id] = (unpaidByAcct[b.account_id] || 0) + remaining(b);
-  });
-
-  let funded = 0;
   item.bills.forEach((b) => {
     if (isBillSkipped(skippedBillPeriods, b.id, periodKey)) return;
     if (isBillPaidInPeriod(billPayments, b.id, periodKey)) return;
     const acct = accounts.find((a) => a.id === b.account_id);
     if (!acct || acct.is_primary || acct.is_accumulating) return;
-    const transferred = transfers[b.account_id] || 0;
-    if (transferred >= (unpaidByAcct[b.account_id] || 0)) funded += remaining(b);
+    if (monthEnd) {
+      const due = billActualDate(b, pStart, pEnd);
+      if (!due || due > monthEnd) return;
+    }
+    unpaidByAcct[b.account_id] = (unpaidByAcct[b.account_id] || 0) + remaining(b);
+  });
+
+  // Funded = what's been moved into each bills account, capped at that account's
+  // unpaid bills. PARTIAL transfers count — $357 moved toward $1,780 owed funds
+  // $357 of it, so that much stops counting against primary spending.
+  let funded = 0;
+  Object.keys(unpaidByAcct).forEach((acctId) => {
+    funded += Math.min(transfers[acctId] || 0, unpaidByAcct[acctId]);
   });
   return funded;
 }

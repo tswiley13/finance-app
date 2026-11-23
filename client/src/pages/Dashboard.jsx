@@ -2860,21 +2860,25 @@ function Dashboard() {
       let fundedThisPeriod = 0;
       if (currentRowItem) {
         const pKey = currentRowItem.period.start_date;
+        const cStart = new Date(currentRowItem.period.start_date + "T00:00:00");
+        const cEnd = new Date(currentRowItem.period.end_date + "T23:59:59");
         const remainingOf = (b) => (b.amount || 0) - getBillPaidAmount(b.id, pKey);
+        // Unpaid total per non-primary bills account, limited to bills due THIS
+        // month so the credit never exceeds this month's bills.
         const unpaidByAcct = {};
-        currentRowItem.bills.forEach(b => {
-          if (skippedBillPeriods.has(`${b.id}-${pKey}`)) return;
-          if (isBillPaidInPeriod(b.id, pKey)) return;
-          if (!b.account_id) return;
-          unpaidByAcct[b.account_id] = (unpaidByAcct[b.account_id] || 0) + remainingOf(b);
-        });
         currentRowItem.bills.forEach(b => {
           if (skippedBillPeriods.has(`${b.id}-${pKey}`)) return;
           if (isBillPaidInPeriod(b.id, pKey)) return;
           const acct = accounts.find(a => a.id === b.account_id);
           if (!acct || acct.is_primary || acct.is_accumulating) return;
-          const transferred = transfers[b.account_id] || 0;
-          if (transferred >= (unpaidByAcct[b.account_id] || 0)) fundedThisPeriod += remainingOf(b);
+          const due = billDueInPeriod(b, cStart, cEnd);
+          if (!due || due > monthEndDate) return;
+          unpaidByAcct[b.account_id] = (unpaidByAcct[b.account_id] || 0) + remainingOf(b);
+        });
+        // Partial transfers count: money moved into a bills account funds that
+        // much of its bills, capped at what's owed.
+        Object.keys(unpaidByAcct).forEach(acctId => {
+          fundedThisPeriod += Math.min(transfers[acctId] || 0, unpaidByAcct[acctId]);
         });
       }
 

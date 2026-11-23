@@ -271,6 +271,18 @@ assert.equal(
   "single-account tiles still tie out exactly"
 );
 
+// Partial pre-fund: moving $500 of the bills money funds exactly $500 back into
+// Available This Month — the rest still counts against primary. (This used to be
+// all-or-nothing: a partial transfer funded nothing, so the tile read low.)
+const halfFundCtx = { ...ctx, transfers: { billsacct: 500 } };
+const halfFundRows = enrichBreakdown(getPayPeriodBreakdown(halfFundCtx), halfFundCtx);
+const halfProj = getMonthlyProjection(halfFundRows, halfFundCtx);
+assert.equal(
+  Number((halfProj.availableThisMonth - plainProj.availableThisMonth).toFixed(2)),
+  500,
+  "a $500 partial transfer adds exactly $500 back to Available This Month"
+);
+
 console.log("✓ funded-bill stability tests passed");
 
 // ── Pre-paying a FUTURE period's bill must not move its projection ────────────
