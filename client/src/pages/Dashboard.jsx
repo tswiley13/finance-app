@@ -184,75 +184,72 @@ function PlaidLinkOpener({ token, onSuccess, onExit }) {
   return null;
 }
 
-// A single "Move to <account>" row with a partial-transfer amount. The user
-// records how much they've actually moved; the row shows what's still left.
-// `transferred` is the saved amount; `onSave(amount)` persists a new amount.
+// A single "Move to <account>" row. Each entry is a NEW transfer the user just
+// made — the empty field adds to the running total, so they never have to add
+// it up themselves. The row shows what's still left to move. `transferred` is
+// the saved running total; `onSave(total)` persists it (0 clears).
 function MoveRow({ name, isSavings, needed, transferred, isCurrent, onSave, fmt }) {
-  const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const moved = Math.min(transferred || 0, needed);
   const remaining = Math.max(0, needed - moved);
   const done = remaining < 0.01 && needed > 0;
-
-  function commit() {
-    const val = Math.max(0, Math.min(parseFloat(draft) || 0, needed));
-    onSave(val);
-    setEditing(false);
-  }
-
   const money = (n) => `$${fmt(n)}`;
 
+  function addMove() {
+    const add = Math.max(0, parseFloat(draft) || 0);
+    if (add > 0) onSave(Math.min(needed, (transferred || 0) + add));
+    setDraft("");
+    setAdding(false);
+  }
+  function cancel() { setDraft(""); setAdding(false); }
+
+  const btn = (bg, border, color) => ({ fontSize: "11px", fontWeight: 600, padding: "3px 10px", borderRadius: "5px", cursor: "pointer", border, background: bg, color });
+
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: "1px solid rgba(255,255,255,0.04)", gap: "10px" }}>
-      <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: "13px", color: done ? "#6E7681" : "#F0F6FC", textDecoration: done ? "line-through" : "none" }}>
-          {name}{isSavings ? " · savings" : ""}
-        </div>
-        {isCurrent && (transferred > 0 || editing) && (
-          <div style={{ fontSize: "10px", color: done ? "#4ADE80" : "#8B8FA8", marginTop: "2px" }}>
-            {done ? `✓ ${money(needed)} moved` : `${money(moved)} moved · ${money(remaining)} left`}
+    <div style={{ padding: "7px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: "13px", color: done ? "#6E7681" : "#F0F6FC", textDecoration: done ? "line-through" : "none" }}>
+            {name}{isSavings ? " · savings" : ""}
           </div>
-        )}
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-        {/* The headline number: what's still left to move (or the full amount
-            when nothing's been recorded yet). */}
-        <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: done ? "#6E7681" : "#60A5FA", whiteSpace: "nowrap" }}>
-          {money(isCurrent ? remaining : needed)}
-        </span>
-        {isCurrent && (
-          editing ? (
-            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-              <span style={{ fontSize: "11px", color: "#8B8FA8" }}>moved</span>
-              <input
-                type="number" inputMode="decimal" autoFocus
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={commit}
-                onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") setEditing(false); }}
-                placeholder={String(Math.round(needed))}
-                style={{ width: "72px", padding: "4px 6px", fontSize: "12px", fontFamily: "'DM Mono', monospace", background: "#0D1117", border: "1px solid rgba(96,165,250,0.4)", borderRadius: "5px", color: "#F0F6FC" }}
-              />
+          {isCurrent && transferred > 0 && (
+            <div style={{ fontSize: "10px", color: done ? "#4ADE80" : "#8B8FA8", marginTop: "2px" }}>
+              {done ? `✓ ${money(moved)} moved` : `${money(moved)} moved · ${money(remaining)} left`}
+              {" · "}
+              <span onClick={() => onSave(0)} style={{ color: "#6E7681", cursor: "pointer", textDecoration: "underline" }}>reset</span>
             </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-              <button
-                onClick={() => { setDraft(transferred ? String(transferred) : ""); setEditing(true); }}
-                style={{ fontSize: "11px", fontWeight: 600, padding: "3px 9px", borderRadius: "5px", cursor: "pointer", border: "1px solid rgba(96,165,250,0.4)", background: "rgba(96,165,250,0.12)", color: "#60A5FA" }}
-              >
-                {transferred > 0 ? "Edit" : "Log"}
-              </button>
-              <button
-                onClick={() => onSave(done ? 0 : needed)}
-                title={done ? "Clear" : "Mark fully moved"}
-                style={{ fontSize: "11px", fontWeight: 600, padding: "3px 9px", borderRadius: "5px", cursor: "pointer", border: done ? "1px solid rgba(74,222,128,0.4)" : "1px solid rgba(255,255,255,0.12)", background: done ? "rgba(74,222,128,0.12)" : "transparent", color: done ? "#4ADE80" : "#8B8FA8" }}
-              >
-                {done ? "✓ All" : "All"}
-              </button>
-            </div>
-          )
-        )}
+          )}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          {/* Headline: what's still left to move (full amount when nothing's logged). */}
+          <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: done ? "#6E7681" : "#60A5FA", whiteSpace: "nowrap" }}>
+            {money(isCurrent ? remaining : needed)}
+          </span>
+          {isCurrent && !done && !adding && (
+            <>
+              <button onClick={() => { setDraft(""); setAdding(true); }} style={btn("rgba(96,165,250,0.12)", "1px solid rgba(96,165,250,0.4)", "#60A5FA")}>+ Add</button>
+              <button onClick={() => onSave(needed)} title="Mark the whole amount moved" style={btn("transparent", "1px solid rgba(255,255,255,0.12)", "#8B8FA8")}>All</button>
+            </>
+          )}
+        </div>
       </div>
+      {isCurrent && adding && !done && (
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "7px", flexWrap: "wrap" }}>
+          <span style={{ fontSize: "11px", color: "#8B8FA8" }}>I just moved</span>
+          <input
+            type="number" inputMode="decimal" autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") addMove(); if (e.key === "Escape") cancel(); }}
+            placeholder="amount"
+            style={{ width: "92px", padding: "5px 7px", fontSize: "12px", fontFamily: "'DM Mono', monospace", background: "#0D1117", border: "1px solid rgba(96,165,250,0.4)", borderRadius: "5px", color: "#F0F6FC" }}
+          />
+          <span style={{ fontSize: "11px", color: "#8B8FA8" }}>into {name}</span>
+          <button onClick={addMove} style={btn("rgba(96,165,250,0.15)", "1px solid rgba(96,165,250,0.4)", "#60A5FA")}>Save</button>
+          <button onClick={cancel} style={btn("transparent", "1px solid rgba(255,255,255,0.12)", "#8B8FA8")}>Cancel</button>
+        </div>
+      )}
     </div>
   );
 }

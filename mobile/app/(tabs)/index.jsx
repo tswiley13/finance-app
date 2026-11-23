@@ -578,68 +578,73 @@ function SubTile({ label, value, color, prefix = "" }) {
   );
 }
 
-// One "Move to <account>" row with a partial-transfer amount. The user logs how
-// much they've actually moved; the row shows what's still left. `onSave(amount)`
-// persists the new amount (0 clears it).
+// One "Move to <account>" row. Each entry is a NEW transfer the user just made —
+// the empty field adds to the running total, so they never add it up themselves.
+// `transferred` is the saved running total; `onSave(total)` persists it (0 clears).
 function MoveRow({ name, isSavings, needed, transferred, isCurrent, onSave }) {
-  const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const moved = Math.min(transferred || 0, needed);
   const remaining = Math.max(0, needed - moved);
   const done = remaining < 0.01 && needed > 0;
   const money = (n) => `$${Math.round(n).toLocaleString()}`;
 
-  function commit() {
-    const val = Math.max(0, Math.min(parseFloat(draft) || 0, needed));
-    onSave(val);
-    setEditing(false);
+  function addMove() {
+    const add = Math.max(0, parseFloat(draft) || 0);
+    if (add > 0) onSave(Math.min(needed, (transferred || 0) + add));
     setDraft("");
+    setAdding(false);
   }
-
-  if (editing && isCurrent) {
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, gap: 8 }}>
-        <Text style={{ color: c.text, fontSize: 13, flex: 1 }} numberOfLines={1}>{name}</Text>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          keyboardType="decimal-pad"
-          autoFocus
-          placeholder={`moved of ${money(needed)}`}
-          placeholderTextColor={c.textFaint}
-          style={{ width: 128, color: c.text, fontSize: 13, backgroundColor: "#0D1117", borderWidth: 1, borderColor: "rgba(96,165,250,0.4)", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6 }}
-        />
-        <Pressable onPress={commit} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, backgroundColor: "rgba(96,165,250,0.15)" }}>
-          <Text style={{ color: "#60A5FA", fontSize: 12, fontWeight: "700" }}>Save</Text>
-        </Pressable>
-      </View>
-    );
-  }
+  function cancel() { setDraft(""); setAdding(false); }
 
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, gap: 8 }}>
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: done ? c.textFaint : c.text, fontSize: 13, textDecorationLine: done ? "line-through" : "none" }}>
-          {name}{isSavings ? " · savings" : ""}
-        </Text>
-        {isCurrent && transferred > 0 && (
-          <Text style={{ color: done ? c.positive : c.textFaint, fontSize: 10, marginTop: 2 }}>
-            {done ? `✓ ${money(needed)} moved` : `${money(moved)} moved · ${money(remaining)} left`}
+    <View style={{ paddingVertical: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: done ? c.textFaint : c.text, fontSize: 13, textDecorationLine: done ? "line-through" : "none" }}>
+            {name}{isSavings ? " · savings" : ""}
           </Text>
+          {isCurrent && transferred > 0 && (
+            <Text style={{ color: done ? c.positive : c.textFaint, fontSize: 10, marginTop: 2 }}>
+              {done ? `✓ ${money(moved)} moved` : `${money(moved)} moved · ${money(remaining)} left`}
+              {"  "}
+              <Text onPress={() => onSave(0)} style={{ color: c.textMuted, textDecorationLine: "underline" }}>reset</Text>
+            </Text>
+          )}
+        </View>
+        <Text style={[mono, { color: done ? c.textFaint : "#60A5FA", fontSize: 13 }]}>
+          {money(isCurrent ? remaining : needed)}
+        </Text>
+        {isCurrent && !done && !adding && (
+          <>
+            <Pressable onPress={() => { setDraft(""); setAdding(true); }} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, borderWidth: 1, borderColor: "rgba(96,165,250,0.4)", backgroundColor: "rgba(96,165,250,0.1)" }}>
+              <Text style={{ color: "#60A5FA", fontSize: 11, fontWeight: "700" }}>+ Add</Text>
+            </Pressable>
+            <Pressable onPress={() => onSave(needed)} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "transparent" }}>
+              <Text style={{ color: c.textMuted, fontSize: 11, fontWeight: "700" }}>All</Text>
+            </Pressable>
+          </>
         )}
       </View>
-      <Text style={[mono, { color: done ? c.textFaint : "#60A5FA", fontSize: 13 }]}>
-        {money(isCurrent ? remaining : needed)}
-      </Text>
-      {isCurrent && (
-        <>
-          <Pressable onPress={() => { setDraft(transferred ? String(transferred) : ""); setEditing(true); }} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, borderWidth: 1, borderColor: "rgba(96,165,250,0.4)", backgroundColor: "rgba(96,165,250,0.1)" }}>
-            <Text style={{ color: "#60A5FA", fontSize: 11, fontWeight: "700" }}>{transferred > 0 ? "Edit" : "Log"}</Text>
+      {isCurrent && adding && !done && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 }}>
+          <Text style={{ color: c.textMuted, fontSize: 11 }}>I just moved</Text>
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            keyboardType="decimal-pad"
+            autoFocus
+            placeholder="amount"
+            placeholderTextColor={c.textFaint}
+            style={{ flex: 1, color: c.text, fontSize: 13, backgroundColor: "#0D1117", borderWidth: 1, borderColor: "rgba(96,165,250,0.4)", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6 }}
+          />
+          <Pressable onPress={addMove} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, backgroundColor: "rgba(96,165,250,0.15)" }}>
+            <Text style={{ color: "#60A5FA", fontSize: 12, fontWeight: "700" }}>Save</Text>
           </Pressable>
-          <Pressable onPress={() => onSave(done ? 0 : needed)} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, borderWidth: 1, borderColor: done ? "rgba(74,222,128,0.4)" : "rgba(255,255,255,0.12)", backgroundColor: done ? "rgba(74,222,128,0.12)" : "transparent" }}>
-            <Text style={{ color: done ? c.positive : c.textMuted, fontSize: 11, fontWeight: "700" }}>{done ? "✓" : "All"}</Text>
+          <Pressable onPress={cancel} style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+            <Text style={{ color: c.textMuted, fontSize: 12 }}>Cancel</Text>
           </Pressable>
-        </>
+        </View>
       )}
     </View>
   );
