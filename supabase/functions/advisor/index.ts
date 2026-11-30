@@ -29,7 +29,11 @@ const cors = {
 // Cheapest capable model. Bump to "claude-sonnet-5-5" (deeper reasoning, ~20x
 // the cost) or "claude-opus-5-5" if Haiku's answers feel thin — one-line change.
 const MODEL = "claude-haiku-5-5";
-const MAX_TOKENS = 2048;
+// Multi-step plans ("pay for a cruise by March, buy plane tickets in January")
+// run long. 2048 was truncating them before any text came back; 4096 gives the
+// model room to lay out a full plan without blowing up cost on short answers
+// (you only pay for what it actually generates).
+const MAX_TOKENS = 4096;
 
 // Guardrails so one request can't balloon the bill or the context.
 const MAX_SUMMARY_CHARS = 60_000; // the full summary is a few KB; this is slack
@@ -148,9 +152,32 @@ Deno.serve(async (req) => {
       ? data.content.filter((b: any) => b?.type === "text").map((b: any) => b.text).join("").trim()
       : "";
 
+    // When there's no text to show, say WHY instead of a generic "try again."
+    // stop_reason tells us: "max_tokens" = ran out of room (shouldn't happen now
+    // that MAX_TOKENS is 4096, but surface it if it does); "refusal" = the model
+    // declined. Anything else with empty content is logged so it shows up in the
+    // function logs for diagnosis.
+    let fallback = "";
+    if (!reply) {
+      const stop = data?.stop_reason;
+      console.error("advisor: empty reply", {
+        stop_reason: stop,
+        block_types: Array.isArray(data?.content) ? data.content.map((b: any) => b?.type) : null,
+        usage: data?.usage,
+      });
+      if (stop === "max_tokens") {
+        fallback = "That answer got cut off before I could finish — try asking for one piece at a time (e.g. just the cruise plan first).";
+      } else if (stop === "refusal") {
+        fallback = "I can't help with that particular request. Try rephrasing it as a budgeting question about your own numbers.";
+      } else {
+        fallback = "I didn't get a response that time — please try again or rephrase.";
+      }
+    }
+
     return json({
-      reply: reply || "(The advisor didn't return a response — try rephrasing.)",
+      reply: reply || fallback,
       model: data?.model ?? MODEL,
+      stop_reason: data?.stop_reason ?? null,
       usage: data?.usage ?? null, // input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens
     });
   } catch (e) {
