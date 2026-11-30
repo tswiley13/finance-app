@@ -200,6 +200,35 @@ export function buildFinancialSummary({
       md.push(`| ${label} | ${fmtMoney(r.startBalance)} | ${fmtMoney(r.pendingIncome != null ? r.pendingIncome : r.income)} | ${fmtMoney(billsOut)} | ${fmtMoney(r.endBalance)} |`);
     });
     md.push("");
+
+    // Per-period itemization — the exact bills that fall in each period, so the
+    // AI advisor can reason about a specific date (e.g. "on Feb 16 can I afford
+    // $345?") instead of only period totals. Amounts are the true per-period
+    // cost. Figures are bills-only; discretionary spending still isn't included.
+    const anyItems = rows.some((r) => Array.isArray(r.billItems) && r.billItems.length);
+    if (anyItems) {
+      md.push("### Bills in each pay period");
+      md.push("Which specific bills land in each period (full dates, so a given day can be placed in its period). Transfers move money to your own accounts; everything else leaves you. '(paid)' = already covered this period, '(skipped)' = not due this time.");
+      md.push("");
+      rows.forEach((r) => {
+        const items = Array.isArray(r.billItems) ? r.billItems : [];
+        if (!items.length) return;
+        const cur = r.isCurrent || r.isCurrentPeriod;
+        md.push(
+          `**${fmtDate(r.period.start_date)} – ${fmtDate(r.period.end_date)}${cur ? " (current)" : ""}** — start ${fmtMoney(r.startBalance)}, income ${fmtMoney(r.pendingIncome != null ? r.pendingIncome : r.income)}, projected end balance ${fmtMoney(r.endBalance)}`,
+        );
+        items.forEach((it) => {
+          const tags = [];
+          if (it.isTransfer) tags.push("transfer");
+          if (it.account) tags.push(`→ ${it.account}`);
+          if (it.paid) tags.push("paid");
+          if (it.skipped) tags.push("skipped");
+          const suffix = tags.length ? ` _(${tags.join(", ")})_` : "";
+          md.push(`- ${it.name} — ${fmtMoney(it.amount)}${suffix}`);
+        });
+        md.push("");
+      });
+    }
   }
 
   // ── CSV (spreadsheet-friendly, one line item per row) ────────────────────────

@@ -2794,7 +2794,30 @@ function Dashboard() {
         const savingsEnd = savingsStart + (item.savingsAdded || 0);
         runningSavings = savingsEnd;
 
-        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, endBalance, savingsStart, savingsEnd, isCurrent };
+        // Itemized bills for THIS period, costed with the same helper the cards
+        // use — so the AI advisor (and the export) can see exactly which bills
+        // land in each period, their true per-period cost, where the money goes,
+        // and whether each is already paid or skipped. Lets it answer things
+        // like "on Feb 16 can I afford a $345 concert ticket?".
+        const billItems = item.bills.map((b) => {
+          const skipped = skippedBillPeriods.has(`${b.id}-${periodKey}`);
+          const destAcct = b.transfer_to_account_id
+            ? accounts.find((a) => a.id === b.transfer_to_account_id)
+            : b.account_id
+              ? accounts.find((a) => a.id === b.account_id)
+              : null;
+          return {
+            name: b.name,
+            amount: getBillPeriodCost(b, periodKey),
+            dueDay: b.due_day || null,
+            account: destAcct && !destAcct.is_primary ? destAcct.name : null,
+            isTransfer: !!b.is_transfer,
+            paid: isCurrent && isBillPaidInPeriod(b.id, periodKey),
+            skipped,
+          };
+        });
+
+        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, endBalance, savingsStart, savingsEnd, isCurrent, billItems };
       });
 
       // Monthly summary — based on current calendar month only
