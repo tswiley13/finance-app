@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, Fragment } from "react";
 import { useSearchParams } from "react-router-dom";
 import { buildFinancialSummary } from "../financialSummary";
+import Advisor from "../components/Advisor";
 import { usePlaidLink } from "react-plaid-link";
 import { supabase } from "../supabase";
 import { QRCodeSVG as QRCode } from "qrcode.react";
@@ -26,6 +27,7 @@ import {
   FileText,
   Table,
   PieChart,
+  Sparkles,
 } from "lucide-react";
 
 const css = `
@@ -433,6 +435,7 @@ function Dashboard() {
   // Prevents two pay-period regenerations from racing (which duplicates periods).
   const regenLock = useRef(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showAdvisor, setShowAdvisor] = useState(false);
   const [exportToast, setExportToast] = useState("");
   const [billDueMonth, setBillDueMonth] = useState("");
   const [quickEditBillAmountId, setQuickEditBillAmountId] = useState(null);
@@ -2906,6 +2909,13 @@ function Dashboard() {
             <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: "24px", margin: 0 }}>Monthly Projection</h2>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", position: "relative" }}>
               <button
+                onClick={() => setShowAdvisor(true)}
+                title="Ask the AI advisor about your budget"
+                style={{ display: "flex", alignItems: "center", gap: "6px", height: "34px", padding: "0 12px", borderRadius: "8px", background: "rgba(108,99,255,0.12)", border: "1px solid rgba(108,99,255,0.35)", color: "#A99DFF", cursor: "pointer", fontSize: "13px", fontFamily: "'Inter', sans-serif", fontWeight: 600, flexShrink: 0 }}
+              >
+                <Sparkles size={14} /> Ask AI
+              </button>
+              <button
                 onClick={() => setShowExportMenu((v) => !v)}
                 title="Export a summary for AI planning"
                 style={{ display: "flex", alignItems: "center", gap: "6px", height: "34px", padding: "0 12px", borderRadius: "8px", background: "rgba(108,99,255,0.12)", border: "1px solid rgba(108,99,255,0.35)", color: "#A99DFF", cursor: "pointer", fontSize: "13px", fontFamily: "'Inter', sans-serif", fontWeight: 600, flexShrink: 0 }}
@@ -2942,6 +2952,7 @@ function Dashboard() {
               </button>
             </div>
           </div>
+          <Advisor open={showAdvisor} onClose={() => setShowAdvisor(false)} getSummary={buildSummary} />
           {exportToast && (
             <div style={{ marginBottom: "16px", padding: "10px 14px", borderRadius: "8px", background: "rgba(74,222,128,0.1)", border: "1px solid rgba(74,222,128,0.3)", color: "#4ADE80", fontSize: "13px", fontFamily: "'Inter', sans-serif" }}>
               {exportToast}
