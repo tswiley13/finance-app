@@ -29,7 +29,6 @@ import {
   Table,
   PieChart,
   Sparkles,
-  ShoppingCart,
 } from "lucide-react";
 
 const css = `
@@ -2886,7 +2885,19 @@ function Dashboard() {
           };
         });
 
-        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, endBalance, savingsStart, savingsEnd, isCurrent, billItems };
+        // Itemized weekly-budget lines for THIS period (Spending, Savings, …),
+        // each costed with the same per-day helper so they present in the card
+        // exactly like bills do.
+        const budgetItems = (household?.variable_spending || [])
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            weekly: Number(c.amount) || 0,
+            amount: periodVariableSpending([c], pStart, pEnd, isCurrent ? today : null),
+          }))
+          .filter((b) => b.amount > 0);
+
+        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, endBalance, savingsStart, savingsEnd, isCurrent, billItems, budgetItems };
       });
 
       // Monthly summary — based on current calendar month only
@@ -3002,10 +3013,10 @@ function Dashboard() {
             <div style={{ display: "flex", alignItems: "center", gap: "8px", position: "relative" }}>
               <button
                 onClick={() => setShowSpendingPlan(true)}
-                title="Set your weekly spending (groceries, gas, etc.)"
+                title="Set your weekly budget (spending, savings, etc.)"
                 style={{ display: "flex", alignItems: "center", gap: "6px", height: "34px", padding: "0 12px", borderRadius: "8px", background: "rgba(56,189,248,0.12)", border: "1px solid rgba(56,189,248,0.35)", color: "#38BDF8", cursor: "pointer", fontSize: "13px", fontFamily: "'Inter', sans-serif", fontWeight: 600, flexShrink: 0 }}
               >
-                <ShoppingCart size={14} /> Spending
+                <Wallet size={14} /> Budget
               </button>
               <button
                 onClick={() => setShowAdvisor(true)}
@@ -3217,10 +3228,10 @@ function Dashboard() {
                       {item.variableSpending > 0 && (
                         <div
                           onClick={(e) => { e.stopPropagation(); setShowSpendingPlan(true); }}
-                          title="Edit weekly spending"
+                          title="Edit weekly budget"
                           style={{ background: "rgba(56,189,248,0.06)", border: "1px solid rgba(56,189,248,0.18)", borderRadius: "8px", padding: "10px 12px", cursor: "pointer" }}
                         >
-                          <div style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600", marginBottom: "4px" }}>Spending</div>
+                          <div style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600", marginBottom: "4px" }}>Budget</div>
                           <div style={{ fontFamily: "'DM Mono', monospace", fontSize: "14px", color: "#38BDF8" }}>-${fmt(item.variableSpending)}</div>
                         </div>
                       )}
@@ -3459,6 +3470,30 @@ function Dashboard() {
                       </div>
                       );
                     })()}
+
+                    {/* Weekly budget — Spending, Savings, etc. Presented as line
+                        items in the period just like bills. */}
+                    {item.budgetItems && item.budgetItems.length > 0 && (
+                      <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
+                        <div
+                          onClick={() => setShowSpendingPlan(true)}
+                          title="Edit your weekly budget"
+                          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", cursor: "pointer" }}
+                        >
+                          <span style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Weekly Budget</span>
+                          <span style={{ fontSize: "10px", color: "#5C6080" }}>Edit</span>
+                        </div>
+                        {item.budgetItems.map((b, j) => (
+                          <div key={b.id || j} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: j < item.budgetItems.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
+                            <div>
+                              <div style={{ fontSize: "13px", color: "#F0F6FC", fontWeight: "500" }}>{b.name}</div>
+                              <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>${fmt(b.weekly)}/week</div>
+                            </div>
+                            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#38BDF8" }}>-${fmt(b.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     </>
                     )}
                   </div>
