@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, Fragment } from "react";
 import { useSearchParams } from "react-router-dom";
 import { buildFinancialSummary } from "../financialSummary";
 import Advisor from "../components/Advisor";
+import SpendingPlan from "../components/SpendingPlan";
 import { usePlaidLink } from "react-plaid-link";
 import { supabase } from "../supabase";
 import { QRCodeSVG as QRCode } from "qrcode.react";
@@ -28,6 +29,7 @@ import {
   Table,
   PieChart,
   Sparkles,
+  ShoppingCart,
 } from "lucide-react";
 
 const css = `
@@ -395,6 +397,39 @@ const BUDGET_TEMPLATE = [
   "Miscellaneous",
 ];
 
+// Variable (weekly) spending — groceries, gas, and other day-to-day costs that
+// aren't scheduled bills. Each category is { id, name, amount, cadence }. This
+// MUST match shared/src/finance.js:periodVariableSpending so web, mobile, and
+// macOS reduce End Balance by the same amount.
+const DAYS_PER_MONTH = 30.4375; // 365.25 / 12
+const DAY_MS = 86400000;
+
+// What the categories cost over one pay period. For the current period we only
+// count days from `today` forward — spending before today is already reflected
+// in the live balance, so counting the whole period would double-subtract it.
+function periodVariableSpending(categories, periodStart, periodEnd, today = null) {
+  if (!Array.isArray(categories) || categories.length === 0) return 0;
+  const start = today && today > periodStart ? today : periodStart;
+  const days = Math.max(0, (periodEnd - start) / DAY_MS);
+  if (days <= 0) return 0;
+  return categories.reduce((sum, c) => {
+    const amount = Number(c?.amount) || 0;
+    if (amount <= 0) return sum;
+    const perDay = c?.cadence === "monthly" ? amount / DAYS_PER_MONTH : amount / 7;
+    return sum + perDay * days;
+  }, 0);
+}
+
+// Monthly-equivalent total of all categories — for the AI snapshot / summary.
+function monthlyVariableSpending(categories) {
+  if (!Array.isArray(categories)) return 0;
+  return categories.reduce((sum, c) => {
+    const amount = Number(c?.amount) || 0;
+    if (amount <= 0) return sum;
+    return sum + (c?.cadence === "monthly" ? amount : amount * (DAYS_PER_MONTH / 7));
+  }, 0);
+}
+
 function Dashboard() {
   const [household, setHousehold] = useState(null);
   const [payPeriods, setPayPeriods] = useState([]);
@@ -436,6 +471,7 @@ function Dashboard() {
   const regenLock = useRef(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showAdvisor, setShowAdvisor] = useState(false);
+  const [showSpendingPlan, setShowSpendingPlan] = useState(false);
   const [exportToast, setExportToast] = useState("");
   const [billDueMonth, setBillDueMonth] = useState("");
   const [quickEditBillAmountId, setQuickEditBillAmountId] = useState(null);
@@ -1148,7 +1184,11 @@ function Dashboard() {
   const exportItemSub = { fontSize: "11px", color: "#8B8FA8", fontFamily: "'Inter', sans-serif", marginTop: "1px" };
   function buildSummary() {
     const { rows = [], snapshot = null } = exportRef.current || {};
-    return buildFinancialSummary({ accounts, income, bills, debts, rows, snapshot, generatedAt: new Date(), monthlyDiscretionary: household?.monthly_discretionary });
+    // The advisor's "discretionary" figure now comes from the user's actual
+    // variable-spending categories (groceries, gas, …) when they've set any;
+    // the old single self-reported number is the fallback.
+    const varMonthly = monthlyVariableSpending(household?.variable_spending);
+    return buildFinancialSummary({ accounts, income, bills, debts, rows, snapshot, generatedAt: new Date(), monthlyDiscretionary: varMonthly > 0 ? varMonthly : household?.monthly_discretionary });
   }
   function downloadFile(filename, text, mime) {
     const blob = new Blob([text], { type: mime });
@@ -1185,6 +1225,23 @@ function Dashboard() {
     const num = val === "" || val == null ? null : parseFloat(val);
     setHousehold((h) => ({ ...h, monthly_discretionary: num }));
     await supabase.from("households").update({ monthly_discretionary: num }).eq("id", household.id);
+  }
+
+  // Variable (weekly) spending categories — groceries, gas, etc. Persisted as a
+  // JSONB array on the household so all three clients read the same list.
+  async function saveVariableSpending(cats) {
+    const clean = (cats || [])
+      .map((c) => ({
+        id: c.id,
+        name: (c.name || "").trim(),
+        amount: Number(c.amount) || 0,
+        cadence: c.cadence === "monthly" ? "monthly" : "weekly",
+      }))
+      .filter((c) => c.name || c.amount > 0);
+    setHousehold((h) => ({ ...h, variable_spending: clean }));
+    if (household?.id) {
+      await supabase.from("households").update({ variable_spending: clean }).eq("id", household.id);
+    }
   }
 
   // ── Saved What-If scenarios ──────────────────────────────────────────────────
@@ -2787,7 +2844,19 @@ function Dashboard() {
           });
         }
 
-        const endBalance = startBalance + pendingIncome - billsForEndBalance;
+        // Variable spending (groceries, gas, etc.) — the day-to-day money that
+        // isn't a scheduled bill. Subtracting it is what turns End Balance from a
+        // bills-only ceiling into a realistic forecast. Current period is
+        // pro-rated to the days still ahead (earlier spending is already in the
+        // live balance); future periods count their full span.
+        const variableSpending = periodVariableSpending(
+          household?.variable_spending,
+          pStart,
+          pEnd,
+          isCurrent ? today : null,
+        );
+
+        const endBalance = startBalance + pendingIncome - billsForEndBalance - variableSpending;
         runningBalance = endBalance;
 
         // Projected savings grows by this period's scheduled "pay yourself" transfers.
@@ -2817,7 +2886,7 @@ function Dashboard() {
           };
         });
 
-        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, endBalance, savingsStart, savingsEnd, isCurrent, billItems };
+        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, endBalance, savingsStart, savingsEnd, isCurrent, billItems };
       });
 
       // Monthly summary — based on current calendar month only
@@ -2932,6 +3001,13 @@ function Dashboard() {
             <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: "24px", margin: 0 }}>Monthly Projection</h2>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", position: "relative" }}>
               <button
+                onClick={() => setShowSpendingPlan(true)}
+                title="Set your weekly spending (groceries, gas, etc.)"
+                style={{ display: "flex", alignItems: "center", gap: "6px", height: "34px", padding: "0 12px", borderRadius: "8px", background: "rgba(56,189,248,0.12)", border: "1px solid rgba(56,189,248,0.35)", color: "#38BDF8", cursor: "pointer", fontSize: "13px", fontFamily: "'Inter', sans-serif", fontWeight: 600, flexShrink: 0 }}
+              >
+                <ShoppingCart size={14} /> Spending
+              </button>
+              <button
                 onClick={() => setShowAdvisor(true)}
                 title="Ask the AI advisor about your budget"
                 style={{ display: "flex", alignItems: "center", gap: "6px", height: "34px", padding: "0 12px", borderRadius: "8px", background: "rgba(108,99,255,0.12)", border: "1px solid rgba(108,99,255,0.35)", color: "#A99DFF", cursor: "pointer", fontSize: "13px", fontFamily: "'Inter', sans-serif", fontWeight: 600, flexShrink: 0 }}
@@ -2976,6 +3052,12 @@ function Dashboard() {
             </div>
           </div>
           <Advisor open={showAdvisor} onClose={() => setShowAdvisor(false)} getSummary={buildSummary} />
+          <SpendingPlan
+            open={showSpendingPlan}
+            categories={household?.variable_spending}
+            onClose={() => setShowSpendingPlan(false)}
+            onSave={saveVariableSpending}
+          />
           {exportToast && (
             <div style={{ marginBottom: "16px", padding: "10px 14px", borderRadius: "8px", background: "rgba(74,222,128,0.1)", border: "1px solid rgba(74,222,128,0.3)", color: "#4ADE80", fontSize: "13px", fontFamily: "'Inter', sans-serif" }}>
               {exportToast}
@@ -3132,6 +3214,16 @@ function Dashboard() {
                         <div style={{ fontSize: "9px", color: "#8B8FA8", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600", marginBottom: "4px" }}>Bills Out</div>
                         <div style={{ fontFamily: "'DM Mono', monospace", fontSize: "14px", color: item.billsDeducted > 0 ? "#F87171" : "#8B8FA8" }}>{item.billsDeducted > 0 ? `-$${fmt(item.billsDeducted)}` : "—"}</div>
                       </div>
+                      {item.variableSpending > 0 && (
+                        <div
+                          onClick={(e) => { e.stopPropagation(); setShowSpendingPlan(true); }}
+                          title="Edit weekly spending"
+                          style={{ background: "rgba(56,189,248,0.06)", border: "1px solid rgba(56,189,248,0.18)", borderRadius: "8px", padding: "10px 12px", cursor: "pointer" }}
+                        >
+                          <div style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600", marginBottom: "4px" }}>Spending</div>
+                          <div style={{ fontFamily: "'DM Mono', monospace", fontSize: "14px", color: "#38BDF8" }}>-${fmt(item.variableSpending)}</div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Distribution: where this period's money moves. If the only

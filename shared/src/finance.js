@@ -274,6 +274,49 @@ function buildContributions(ctx, upcomingPeriods, today) {
   return contributions;
 }
 
+// ── Variable (weekly) spending ───────────────────────────────────────────────
+
+// Average days per month (365.25 / 12) so a monthly amount converts to a daily
+// rate that's correct across the year.
+const DAYS_PER_MONTH = 30.4375;
+const DAY_MS = 86400000;
+
+/**
+ * What a user's variable-spending categories (groceries, gas, etc.) cost over a
+ * single pay period. Each category is { amount, cadence: "weekly" | "monthly" }.
+ * We reduce every category to a per-day rate and multiply by the number of days
+ * the period actually covers, so the deduction is correct for any pay cadence.
+ *
+ * For the CURRENT period we only count days from `today` forward: spending that
+ * already happened is baked into the live account balance, so counting the whole
+ * period would double-subtract it. Future periods count their full span.
+ *
+ * This is the shared definition every client uses so web, mobile, and macOS all
+ * reduce End Balance by the same number.
+ */
+export function periodVariableSpending(categories, periodStart, periodEnd, today = null) {
+  if (!Array.isArray(categories) || categories.length === 0) return 0;
+  const start = today && today > periodStart ? today : periodStart;
+  const days = Math.max(0, (periodEnd - start) / DAY_MS);
+  if (days <= 0) return 0;
+  return categories.reduce((sum, c) => {
+    const amount = Number(c?.amount) || 0;
+    if (amount <= 0) return sum;
+    const perDay = c?.cadence === "monthly" ? amount / DAYS_PER_MONTH : amount / 7;
+    return sum + perDay * days;
+  }, 0);
+}
+
+/** Monthly-equivalent total of all variable-spending categories (for summaries). */
+export function monthlyVariableSpending(categories) {
+  if (!Array.isArray(categories)) return 0;
+  return categories.reduce((sum, c) => {
+    const amount = Number(c?.amount) || 0;
+    if (amount <= 0) return sum;
+    return sum + (c?.cadence === "monthly" ? amount : amount * (DAYS_PER_MONTH / 7));
+  }, 0);
+}
+
 // ── Pay period breakdown ─────────────────────────────────────────────────────
 
 /**
@@ -597,7 +640,7 @@ export function getBillsForEndBalance(item, ctx) {
  * Adds: startBalance, pendingIncome, billsDeducted, billsForEndBalance, endBalance, isCurrent.
  */
 export function enrichBreakdown(breakdown, ctx) {
-  const { accounts = [], billPayments = {}, skippedBillPeriods, earlyPayments } = ctx;
+  const { accounts = [], billPayments = {}, skippedBillPeriods, earlyPayments, variableSpending } = ctx;
   const today = ctx.today ? new Date(ctx.today) : new Date();
 
   let runningBalance = getPrimaryBalance(accounts);
@@ -634,7 +677,16 @@ export function enrichBreakdown(breakdown, ctx) {
     const billsDeducted = item.billsTotal - skippedUnpaid;
 
     const billsForEndBalance = getBillsForEndBalance(item, ctx);
-    const endBalance = startBalance + pendingIncome - billsForEndBalance;
+
+    // Variable spending (groceries, gas, …) — the day-to-day money that isn't a
+    // scheduled bill. Subtracting it turns End Balance from a bills-only ceiling
+    // into a realistic forecast. Current period is pro-rated to the days still
+    // ahead; future periods count their full span.
+    const pStart = new Date(item.period.start_date + "T00:00:00");
+    const pEnd = new Date(item.period.end_date + "T23:59:59");
+    const variableSpend = periodVariableSpending(variableSpending, pStart, pEnd, isCurrent ? today : null);
+
+    const endBalance = startBalance + pendingIncome - billsForEndBalance - variableSpend;
     runningBalance = endBalance;
 
     // Projected savings grows by this period's scheduled "pay yourself" transfers.
@@ -647,6 +699,7 @@ export function enrichBreakdown(breakdown, ctx) {
       pendingIncome,
       billsDeducted,
       billsForEndBalance,
+      variableSpending: variableSpend,
       endBalance,
       savingsStart,
       savingsEnd,

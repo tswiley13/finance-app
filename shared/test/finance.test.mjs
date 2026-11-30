@@ -692,3 +692,39 @@ console.log("✓ planning-fields export tests passed");
 
   console.log("✓ distribution plan tests passed");
 }
+
+// ── Variable (weekly) spending ──────────────────────────────────────────────
+{
+  const { periodVariableSpending, monthlyVariableSpending } = await import("../src/index.js");
+
+  const start = new Date("2026-02-02T00:00:00");
+  const end = new Date("2026-02-15T23:59:59"); // 14-day biweekly period
+
+  // $100/wk groceries + $60/wk gas over a 14-day period ≈ 2 weeks → $320.
+  const cats = [
+    { name: "Groceries", amount: 100, cadence: "weekly" },
+    { name: "Gas", amount: 60, cadence: "weekly" },
+  ];
+  const perPeriod = periodVariableSpending(cats, start, end);
+  assert.ok(Math.abs(perPeriod - 320) < 1, `weekly cats over 2wks ≈ $320 (got ${perPeriod.toFixed(2)})`);
+
+  // Monthly cadence: $300/mo over 14 days ≈ 300 * 14/30.44 ≈ $138.
+  const mo = periodVariableSpending([{ amount: 300, cadence: "monthly" }], start, end);
+  assert.ok(Math.abs(mo - 138) < 2, `monthly cat over 14d ≈ $138 (got ${mo.toFixed(2)})`);
+
+  // Current period: only days from today forward count.
+  const today = new Date("2026-02-09T00:00:00"); // 7 days left in the period
+  const partial = periodVariableSpending(cats, start, end, today);
+  assert.ok(Math.abs(partial - 160) < 2, `current period counts remaining days ≈ $160 (got ${partial.toFixed(2)})`);
+
+  // Empty / zero inputs are safe.
+  assert.equal(periodVariableSpending([], start, end), 0, "no categories → 0");
+  assert.equal(periodVariableSpending(null, start, end), 0, "null categories → 0");
+  assert.equal(periodVariableSpending([{ amount: 0, cadence: "weekly" }], start, end), 0, "zero amount → 0");
+
+  // Monthly-equivalent total: $160/wk → ~$693/mo; +$300/mo → ~$993.
+  const monthly = monthlyVariableSpending([...cats, { amount: 300, cadence: "monthly" }]);
+  assert.ok(Math.abs(monthly - 993) < 3, `monthly-equivalent ≈ $993 (got ${monthly.toFixed(2)})`);
+
+  console.log("✓ variable spending tests passed");
+}

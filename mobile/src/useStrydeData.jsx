@@ -192,6 +192,9 @@ export function StrydeDataProvider({ children }) {
       skippedBillPeriods: state.skippedBillPeriods,
       earlyPayments: state.earlyPayments,
       transfers: state.transfers,
+      // Variable (weekly) spending — groceries, gas, etc. Subtracted from each
+      // period's End Balance by enrichBreakdown so mobile matches web.
+      variableSpending: state.household?.variable_spending,
     };
 
     const breakdown = state.loading ? [] : getPayPeriodBreakdown(ctx);
