@@ -258,9 +258,18 @@ assert.equal(
   Number(before.availableThisMonth.toFixed(2)),
   "paying a funded bill leaves Available This Month unchanged"
 );
-// Bills Remaining still drops — it's genuinely one fewer bill to pay.
-assert.ok(after.billsRemaining < before.billsRemaining,
-  "Bills Remaining still reflects the paid bill");
+// Bills Remaining is now net of funded bills, so paying one that's already
+// funded (set aside in the bills account) leaves it unchanged too — the tiles
+// move together and always reconcile. (Paying an UNfunded bill still drops it.)
+assert.equal(
+  Number(after.billsRemaining.toFixed(2)),
+  Number(before.billsRemaining.toFixed(2)),
+  "paying an already-funded bill leaves Bills Remaining unchanged (it was already set aside)");
+// And the tiles reconcile exactly in the funded case too.
+assert.equal(
+  Number(after.availableThisMonth.toFixed(2)),
+  Number((after.availableNow + after.incomeThisMonth - after.billsRemaining).toFixed(2)),
+  "funded-case tiles tie out: available = now + income − billsRemaining");
 
 // The single-account case is untouched: no transfers -> funded is 0 -> tiles tie out.
 assert.equal(getFundedBillTotal(rows[0], ctx), 0, "no transfer -> nothing funded");

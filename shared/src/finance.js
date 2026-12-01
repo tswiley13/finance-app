@@ -793,6 +793,12 @@ export function getMonthlyProjection(rows, ctx) {
   const current = rows.find((r) => r.isCurrent);
   const fundedThisPeriod = current ? getFundedBillTotal(current, ctx, monthEndDate) : 0;
 
+  // What still has to come out of spendable cash: gross unpaid bills minus the
+  // amount already funded into a bills account. Netting it here keeps the tiles
+  // reconciling exactly (availableThisMonth = availableNow + income − this), and
+  // is a no-op for single-account users where fundedThisPeriod is 0.
+  const billsRemainingNet = Math.max(0, billsRemaining - fundedThisPeriod);
+
   // Savings: what's held now, and what it projects to at the end of the window
   // if the scheduled "pay yourself" transfers are followed.
   const savingsNow = getSavingsBalance(accounts);
@@ -801,8 +807,8 @@ export function getMonthlyProjection(rows, ctx) {
   return {
     availableNow,
     incomeThisMonth,
-    billsRemaining,
-    availableThisMonth: availableNow + incomeThisMonth - billsRemaining + fundedThisPeriod,
+    billsRemaining: billsRemainingNet,
+    availableThisMonth: availableNow + incomeThisMonth - billsRemainingNet,
     savingsNow,
     projectedSavings,
   };

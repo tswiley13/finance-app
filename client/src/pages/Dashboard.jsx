@@ -3002,8 +3002,16 @@ function Dashboard() {
         });
       }
 
+      // Bills Remaining is what still has to come out of your spendable cash this
+      // month: gross unpaid bills minus anything already funded (money moved into
+      // a dedicated bills account — it's set aside, so those bills are covered).
+      // Netting it here keeps the four tiles reconciling exactly:
+      //   Available This Month = Available Now + Income − Bills Remaining.
+      // (fundedThisPeriod is 0 for single-account users, so this is a no-op there.)
+      const billsRemaining = Math.max(0, monthBills - fundedThisPeriod);
+
       // Available This Month: what's left after this month's *unfunded* bills.
-      const availableThisMonth = primaryBalance + monthIncome - monthBills + fundedThisPeriod;
+      const availableThisMonth = primaryBalance + monthIncome - billsRemaining;
 
       // Projected savings at the end of the rolling window, if the scheduled
       // "pay yourself" transfers are followed.
@@ -3015,16 +3023,16 @@ function Dashboard() {
         snapshot: {
           availableNow: primaryBalance,
           incomeThisMonth: monthIncome,
-          billsRemaining: monthBills,
+          billsRemaining,
           availableThisMonth,
         },
       };
 
       return (
         <div className="content-area">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "20px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginBottom: "20px" }}>
             <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: "24px", margin: 0 }}>Monthly Projection</h2>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", position: "relative" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", position: "relative" }}>
               <button
                 onClick={() => setShowSpendingPlan(true)}
                 title="Set your weekly budget (spending, savings, etc.)"
@@ -3101,7 +3109,7 @@ function Dashboard() {
             </div>
             <div className="stat-card">
               <div className="stat-label">Bills Remaining</div>
-              <div className="stat-amount negative">${fmt(monthBills)}</div>
+              <div className="stat-amount negative">${fmt(billsRemaining)}</div>
             </div>
             <div className="stat-card">
               <div className="stat-label">Available This Month</div>
