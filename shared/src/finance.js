@@ -294,17 +294,33 @@ const DAY_MS = 86400000;
  * This is the shared definition every client uses so web, mobile, and macOS all
  * reduce End Balance by the same number.
  */
-export function periodVariableSpending(categories, periodStart, periodEnd, today = null) {
+export function periodVariableSpending(categories, periodStart, periodEnd, today = null, filter = null) {
   if (!Array.isArray(categories) || categories.length === 0) return 0;
   const start = today && today > periodStart ? today : periodStart;
   const days = Math.max(0, (periodEnd - start) / DAY_MS);
   if (days <= 0) return 0;
   return categories.reduce((sum, c) => {
+    if (filter && !filter(c)) return sum;
     const amount = Number(c?.amount) || 0;
     if (amount <= 0) return sum;
     const perDay = c?.cadence === "monthly" ? amount / DAYS_PER_MONTH : amount / 7;
     return sum + perDay * days;
   }, 0);
+}
+
+/** True for a budget line the user tagged as "pay yourself" savings. */
+export function isSavingsBudgetLine(c) {
+  return c?.kind === "savings";
+}
+
+/**
+ * Portion of a period's budget earmarked as savings. Same per-day proration as
+ * periodVariableSpending, but only the lines tagged kind: "savings". This amount
+ * is BOTH subtracted from End Balance (it leaves checking) AND added to the
+ * projected Savings balance — a transfer to yourself, net worth unchanged.
+ */
+export function periodSavingsBudget(categories, periodStart, periodEnd, today = null) {
+  return periodVariableSpending(categories, periodStart, periodEnd, today, isSavingsBudgetLine);
 }
 
 /** Monthly-equivalent total of all variable-spending categories (for summaries). */
@@ -689,8 +705,12 @@ export function enrichBreakdown(breakdown, ctx) {
     const endBalance = startBalance + pendingIncome - billsForEndBalance - variableSpend;
     runningBalance = endBalance;
 
-    // Projected savings grows by this period's scheduled "pay yourself" transfers.
-    const savingsEnd = savingsStart + (item.savingsAdded || 0);
+    // Projected savings grows by this period's scheduled "pay yourself" transfers
+    // (savingsAdded, from bills) PLUS any budget line the user tagged as savings.
+    // The budget-savings amount already left End Balance above — here it lands in
+    // the savings projection, so net worth is unchanged.
+    const savingsBudget = periodSavingsBudget(variableSpending, pStart, pEnd, isCurrent ? today : null);
+    const savingsEnd = savingsStart + (item.savingsAdded || 0) + savingsBudget;
     runningSavings = savingsEnd;
 
     return {
@@ -700,6 +720,7 @@ export function enrichBreakdown(breakdown, ctx) {
       billsDeducted,
       billsForEndBalance,
       variableSpending: variableSpend,
+      savingsBudgetAdded: savingsBudget,
       endBalance,
       savingsStart,
       savingsEnd,

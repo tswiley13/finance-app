@@ -406,17 +406,25 @@ const DAY_MS = 86400000;
 // What the categories cost over one pay period. For the current period we only
 // count days from `today` forward — spending before today is already reflected
 // in the live balance, so counting the whole period would double-subtract it.
-function periodVariableSpending(categories, periodStart, periodEnd, today = null) {
+function periodVariableSpending(categories, periodStart, periodEnd, today = null, filter = null) {
   if (!Array.isArray(categories) || categories.length === 0) return 0;
   const start = today && today > periodStart ? today : periodStart;
   const days = Math.max(0, (periodEnd - start) / DAY_MS);
   if (days <= 0) return 0;
   return categories.reduce((sum, c) => {
+    if (filter && !filter(c)) return sum;
     const amount = Number(c?.amount) || 0;
     if (amount <= 0) return sum;
     const perDay = c?.cadence === "monthly" ? amount / DAYS_PER_MONTH : amount / 7;
     return sum + perDay * days;
   }, 0);
+}
+
+// A budget line tagged "pay yourself" savings. Such a line still leaves checking
+// (reduces End Balance) but ALSO grows the projected Savings balance.
+const isSavingsBudgetLine = (c) => c?.kind === "savings";
+function periodSavingsBudget(categories, periodStart, periodEnd, today = null) {
+  return periodVariableSpending(categories, periodStart, periodEnd, today, isSavingsBudgetLine);
 }
 
 // Monthly-equivalent total of all categories — for the AI snapshot / summary.
@@ -1235,6 +1243,7 @@ function Dashboard() {
         name: (c.name || "").trim(),
         amount: Number(c.amount) || 0,
         cadence: c.cadence === "monthly" ? "monthly" : "weekly",
+        kind: c.kind === "savings" ? "savings" : "spending",
       }))
       .filter((c) => c.name || c.amount > 0);
     setHousehold((h) => ({ ...h, variable_spending: clean }));
@@ -2858,8 +2867,12 @@ function Dashboard() {
         const endBalance = startBalance + pendingIncome - billsForEndBalance - variableSpending;
         runningBalance = endBalance;
 
-        // Projected savings grows by this period's scheduled "pay yourself" transfers.
-        const savingsEnd = savingsStart + (item.savingsAdded || 0);
+        // Projected savings grows by this period's scheduled "pay yourself"
+        // transfers (savingsAdded, from bills) PLUS any budget line tagged as
+        // savings. The budget-savings amount already left End Balance above; here
+        // it lands in savings, so net worth is unchanged.
+        const savingsBudget = periodSavingsBudget(household?.variable_spending, pStart, pEnd, isCurrent ? today : null);
+        const savingsEnd = savingsStart + (item.savingsAdded || 0) + savingsBudget;
         runningSavings = savingsEnd;
 
         // Itemized bills for THIS period, costed with the same helper the cards
@@ -2893,11 +2906,12 @@ function Dashboard() {
             id: c.id,
             name: c.name,
             weekly: Number(c.amount) || 0,
+            kind: c.kind === "savings" ? "savings" : "spending",
             amount: periodVariableSpending([c], pStart, pEnd, isCurrent ? today : null),
           }))
           .filter((b) => b.amount > 0);
 
-        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, endBalance, savingsStart, savingsEnd, isCurrent, billItems, budgetItems };
+        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, savingsBudgetAdded: savingsBudget, endBalance, savingsStart, savingsEnd, isCurrent, billItems, budgetItems };
       });
 
       // Monthly summary — based on current calendar month only
@@ -3483,15 +3497,21 @@ function Dashboard() {
                           <span style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Weekly Budget</span>
                           <span style={{ fontSize: "10px", color: "#5C6080" }}>Edit</span>
                         </div>
-                        {item.budgetItems.map((b, j) => (
+                        {item.budgetItems.map((b, j) => {
+                          const isSav = b.kind === "savings";
+                          return (
                           <div key={b.id || j} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: j < item.budgetItems.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
                             <div>
-                              <div style={{ fontSize: "13px", color: "#F0F6FC", fontWeight: "500" }}>{b.name}</div>
+                              <div style={{ fontSize: "13px", color: "#F0F6FC", fontWeight: "500", display: "flex", alignItems: "center", gap: "6px" }}>
+                                {b.name}
+                                {isSav && <span style={{ fontSize: "9px", color: "#34D399", background: "rgba(52,211,153,0.14)", border: "1px solid rgba(52,211,153,0.3)", borderRadius: "5px", padding: "1px 5px", letterSpacing: "0.04em", textTransform: "uppercase", fontWeight: "600" }}>→ savings</span>}
+                              </div>
                               <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>${fmt(b.weekly)}/week</div>
                             </div>
-                            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#38BDF8" }}>-${fmt(b.amount)}</span>
+                            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isSav ? "#34D399" : "#38BDF8" }}>-${fmt(b.amount)}</span>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                     </>
@@ -7570,8 +7590,17 @@ function Dashboard() {
                 let ppRunSav = accounts
                   .filter((a) => a.account_type === "savings")
                   .reduce((s, a) => s + (a.current_balance || 0), 0);
+                const ppToday = new Date();
                 return getPayPeriodBreakdown().map((it) => {
-                  const savingsEnd = ppRunSav + (it.savingsAdded || 0);
+                  const ppStart = new Date(it.period.start_date + "T00:00:00");
+                  const ppEnd = new Date(it.period.end_date + "T23:59:59");
+                  const ppSavingsBudget = periodSavingsBudget(
+                    household?.variable_spending,
+                    ppStart,
+                    ppEnd,
+                    it.isCurrentPeriod ? ppToday : null,
+                  );
+                  const savingsEnd = ppRunSav + (it.savingsAdded || 0) + ppSavingsBudget;
                   ppRunSav = savingsEnd;
                   return { ...it, savingsEnd, _hasSavings: ppHasSavings };
                 });

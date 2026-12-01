@@ -728,3 +728,38 @@ console.log("✓ planning-fields export tests passed");
 
   console.log("✓ variable spending tests passed");
 }
+
+// ── Savings budget lines ────────────────────────────────────────────────────
+{
+  const { periodVariableSpending, periodSavingsBudget } = await import("../src/index.js");
+
+  const start = new Date("2026-02-02T00:00:00");
+  const end = new Date("2026-02-15T23:59:59"); // 14-day biweekly period
+
+  const cats = [
+    { name: "Spending", amount: 250, cadence: "weekly", kind: "spending" },
+    { name: "Savings", amount: 100, cadence: "weekly", kind: "savings" },
+  ];
+
+  // Full budget (both lines) still leaves checking: $350/wk × 2wks ≈ $700.
+  const total = periodVariableSpending(cats, start, end);
+  assert.ok(Math.abs(total - 700) < 2, `all budget lines over 2wks ≈ $700 (got ${total.toFixed(2)})`);
+
+  // Only the savings-tagged line grows the savings projection: $100/wk ≈ $200.
+  const sav = periodSavingsBudget(cats, start, end);
+  assert.ok(Math.abs(sav - 200) < 2, `savings line over 2wks ≈ $200 (got ${sav.toFixed(2)})`);
+
+  // Untagged lines default to spending → contribute nothing to savings.
+  const none = periodSavingsBudget([{ name: "Spending", amount: 250, cadence: "weekly" }], start, end);
+  assert.equal(none, 0, "no savings-tagged line → 0 savings budget");
+
+  // Current period prorates savings too: 7 days left of $100/wk ≈ $100.
+  const today = new Date("2026-02-09T00:00:00");
+  const savPartial = periodSavingsBudget(cats, start, end, today);
+  assert.ok(Math.abs(savPartial - 100) < 2, `current-period savings ≈ $100 (got ${savPartial.toFixed(2)})`);
+
+  assert.equal(periodSavingsBudget([], start, end), 0, "no categories → 0 savings");
+  assert.equal(periodSavingsBudget(null, start, end), 0, "null categories → 0 savings");
+
+  console.log("✓ savings budget tests passed");
+}

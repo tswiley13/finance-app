@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { X, Plus, Trash2, Wallet } from "lucide-react";
+import { X, Plus, Trash2, Wallet, PiggyBank } from "lucide-react";
 
 // Dead-simple weekly budget. A short list of lines — "Spending $250/wk",
 // "Savings $100/wk" — that get subtracted from every pay period's projected
@@ -23,17 +23,26 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
   useEffect(() => {
     if (!open) return;
     if (Array.isArray(categories) && categories.length > 0) {
-      setRows(categories.map((c) => ({ ...c, id: c.id || uid(), cadence: "weekly" })));
+      setRows(categories.map((c) => ({
+        ...c,
+        id: c.id || uid(),
+        cadence: "weekly",
+        kind: c.kind === "savings" ? "savings" : "spending",
+      })));
     } else {
       setRows([
-        { id: uid(), name: "Spending", amount: "", cadence: "weekly" },
-        { id: uid(), name: "Savings", amount: "", cadence: "weekly" },
+        { id: uid(), name: "Spending", amount: "", cadence: "weekly", kind: "spending" },
+        { id: uid(), name: "Savings", amount: "", cadence: "weekly", kind: "savings" },
       ]);
     }
   }, [open, categories]);
 
   const weekly = useMemo(
     () => rows.reduce((s, r) => s + (Number(r.amount) || 0), 0),
+    [rows],
+  );
+  const savingsWeekly = useMemo(
+    () => rows.reduce((s, r) => s + (r.kind === "savings" ? Number(r.amount) || 0 : 0), 0),
     [rows],
   );
   const perPeriod = weekly * 2; // a biweekly pay period is ~2 weeks
@@ -45,7 +54,7 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
     setRows((rs) => rs.filter((r) => r.id !== id));
   }
   function add() {
-    setRows((rs) => [...rs, { id: uid(), name: "", amount: "", cadence: "weekly" }]);
+    setRows((rs) => [...rs, { id: uid(), name: "", amount: "", cadence: "weekly", kind: "spending" }]);
   }
   function handleSave() {
     onSave(
@@ -55,6 +64,7 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
           name: (r.name || "").trim(),
           amount: Number(r.amount) || 0,
           cadence: "weekly",
+          kind: r.kind === "savings" ? "savings" : "spending",
         }))
         .filter((r) => r.name || r.amount > 0),
     );
@@ -102,12 +112,28 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
 
         {/* Rows */}
         <div style={{ flex: 1, overflowY: "auto", padding: "18px 20px", display: "flex", flexDirection: "column", gap: "10px" }}>
-          {rows.map((r) => (
+          {rows.map((r) => {
+            const isSavings = r.kind === "savings";
+            return (
             <div key={r.id} style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              <button
+                onClick={() => update(r.id, { kind: isSavings ? "spending" : "savings" })}
+                title={isSavings ? "Savings — grows your savings balance (tap to make it spending)" : "Spending — tap to count it toward savings"}
+                aria-label={isSavings ? "Savings line" : "Spending line"}
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  width: "38px", height: "40px", flexShrink: 0, borderRadius: "8px", cursor: "pointer",
+                  background: isSavings ? "rgba(52,211,153,0.16)" : "rgba(255,255,255,0.05)",
+                  border: isSavings ? "1px solid rgba(52,211,153,0.4)" : "1px solid rgba(255,255,255,0.12)",
+                  color: isSavings ? "#34D399" : "#8B8FA8",
+                }}
+              >
+                {isSavings ? <PiggyBank size={17} /> : <Wallet size={17} />}
+              </button>
               <input
                 value={r.name}
                 onChange={(e) => update(r.id, { name: e.target.value })}
-                placeholder="e.g. Spending"
+                placeholder={isSavings ? "e.g. Savings" : "e.g. Spending"}
                 style={{ ...inputStyle, flex: 1, minWidth: 0 }}
               />
               <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "8px", paddingLeft: "11px", flexShrink: 0 }}>
@@ -125,7 +151,8 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
                 <Trash2 size={16} />
               </button>
             </div>
-          ))}
+            );
+          })}
 
           <button
             onClick={add}
@@ -141,6 +168,11 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
             <span style={{ color: "#F0F6FC", fontWeight: 700 }}>${fmt(weekly)}</span>/wk
             <span style={{ margin: "0 7px", opacity: 0.4 }}>·</span>
             <span style={{ color: "#F0F6FC", fontWeight: 700 }}>~${fmt(perPeriod)}</span> per pay period
+            {savingsWeekly > 0 && (
+              <div style={{ fontSize: "12px", color: "#34D399", marginTop: "3px", display: "flex", alignItems: "center", gap: "5px" }}>
+                <PiggyBank size={13} /> ${fmt(savingsWeekly)}/wk of that grows your savings
+              </div>
+            )}
           </div>
           <div style={{ display: "flex", gap: "8px" }}>
             <button onClick={handleSave} style={{ padding: "10px 20px", borderRadius: "8px", background: "#38BDF8", border: "none", color: "#0A1420", fontSize: "14px", fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
