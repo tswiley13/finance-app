@@ -3352,6 +3352,37 @@ function Dashboard() {
                       </div>
                     )}
 
+                    {/* Transfers — money that stays yours (food, gas, savings
+                        moved to your own accounts). Shown under Income, before bills. */}
+                    {(() => {
+                      const periodKey = item.period.start_date;
+                      const transferBills = item.bills.filter(
+                        (b) => b.is_transfer && !skippedBillPeriods.has(`${b.id}-${periodKey}`),
+                      );
+                      if (transferBills.length === 0) return null;
+                      const transferTotal = transferBills.reduce((s, b) => s + getBillPeriodCost(b, periodKey), 0);
+                      return (
+                        <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                            <span style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Transfers</span>
+                            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "11px", color: "#5C6080" }}>${fmt(transferTotal)}</span>
+                          </div>
+                          {transferBills.map((b, j) => {
+                            const dest = b.transfer_to_account_id ? accounts.find((a) => a.id === b.transfer_to_account_id) : null;
+                            return (
+                              <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: j < transferBills.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
+                                <div>
+                                  <div style={{ fontSize: "13px", color: "#F0F6FC", fontWeight: "500" }}>{b.name}</div>
+                                  <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>{dest ? `→ ${dest.name}` : "Stays with you"}</div>
+                                </div>
+                                <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#38BDF8" }}>${fmt(getBillPeriodCost(b, periodKey))}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+
                     {/* Carry-over bills from previous period */}
                     {item.isCurrent && carryOverBills.length > 0 && (
                       <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
@@ -3390,8 +3421,11 @@ function Dashboard() {
                       const pEnd = new Date(item.period.end_date + "T23:59:59");
                       const periodKey = item.period.start_date;
 
-                      const skippedBills = item.bills.filter(b => skippedBillPeriods.has(`${b.id}-${periodKey}`));
-                      const activeBills = item.bills.filter(b => !skippedBillPeriods.has(`${b.id}-${periodKey}`));
+                      // Transfers (money that stays yours) render in their own
+                      // section above; keep them out of the Bills list.
+                      const nonTransferBills = item.bills.filter(b => !b.is_transfer);
+                      const skippedBills = nonTransferBills.filter(b => skippedBillPeriods.has(`${b.id}-${periodKey}`));
+                      const activeBills = nonTransferBills.filter(b => !skippedBillPeriods.has(`${b.id}-${periodKey}`));
                       // A bill only belongs in the struck-through "Paid" section when it's
                       // FULLY paid. A partial payment still owes its remainder (which counts
                       // in the BILLS total), so it stays in the unpaid list where it renders
@@ -6761,40 +6795,46 @@ function Dashboard() {
             <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: "24px" }}>
               Bills &amp; Transfers
             </h2>
-            <button
-              onClick={() => {
-                setShowBillForm(true);
-                setEditingBill(null);
-                setBillName("");
-                setBillAmount("");
-                setDueDay("");
-                setBillDueDate("");
-                setBillStartDate("");
-                setPaymentMethod("");
-                setBillCategory("");
-                setBillOwner("joint");
-                setBillAccountId("");
-                setIsVariable(false);
-                setBillFrequency("");
-                setBillDueDay2("");
-                setIsBillAccumulating(false);
-                setIsTransferItem(false);
-                setTransferToAccountId("");
-              }}
-              style={{
-                background: "#6C63FF",
-                border: "none",
-                color: "#0F1218",
-                padding: "8px 16px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontSize: "13px",
-                fontWeight: "600",
-                fontFamily: "'DM Sans', sans-serif",
-              }}
-            >
-              + Add Bill
-            </button>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              {[{ transfer: false, label: "+ Add Bill", bg: "#6C63FF" }, { transfer: true, label: "+ Add Transfer", bg: "rgba(56,189,248,0.14)", color: "#38BDF8", border: "1px solid rgba(56,189,248,0.4)" }].map((opt) => (
+                <button
+                  key={opt.label}
+                  onClick={() => {
+                    setShowBillForm(true);
+                    setEditingBill(null);
+                    setBillName("");
+                    setBillAmount("");
+                    setDueDay("");
+                    setBillDueDate("");
+                    setBillStartDate("");
+                    setPaymentMethod("");
+                    setBillCategory("");
+                    setBillOwner("joint");
+                    setBillAccountId("");
+                    setIsVariable(false);
+                    setBillFrequency("");
+                    setBillDueDay2("");
+                    setIsBillAccumulating(false);
+                    setIsTransferItem(opt.transfer);
+                    setTransferToAccountId("");
+                  }}
+                  style={{
+                    background: opt.bg,
+                    border: opt.border || "none",
+                    color: opt.color || "#0F1218",
+                    padding: "8px 16px",
+                    borderRadius: "8px",
+                    cursor: "pointer",
+                    fontSize: "13px",
+                    fontWeight: "600",
+                    fontFamily: "'DM Sans', sans-serif",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {showBillForm && (
@@ -6998,23 +7038,16 @@ function Dashboard() {
             );
           })()}
 
-          <div className="panel">
-            <div className="panel-header">
-              <div className="panel-title">All Bills</div>
-              <div className="panel-count">{bills.length} total</div>
-            </div>
-            {bills.length === 0 ? (
-              <div className="empty-state">No bills added yet</div>
-            ) : (
-              [...bills]
-                .filter((b) => !isOneTimeBillDone(b))
-                .sort((a, b) => {
-                  const aPaid = !isBillDue(a) ? 1 : 0;
-                  const bPaid = !isBillDue(b) ? 1 : 0;
-                  if (aPaid !== bPaid) return aPaid - bPaid;
-                  return a.name.localeCompare(b.name);
-                })
-                .map((bill, i) => (
+          {(() => {
+            const sortBills = (arr) => [...arr]
+              .filter((b) => !isOneTimeBillDone(b))
+              .sort((a, b) => {
+                const aPaid = !isBillDue(a) ? 1 : 0;
+                const bPaid = !isBillDue(b) ? 1 : 0;
+                if (aPaid !== bPaid) return aPaid - bPaid;
+                return a.name.localeCompare(b.name);
+              });
+            const renderBillRow = (bill, i) => (
                   <div key={i}>
                     <div className="row-item">
                       <div>
@@ -7404,9 +7437,36 @@ function Dashboard() {
                       </div>
                     )}
                   </div>
-                ))
-            )}
-          </div>
+            );
+            const regularBills = sortBills(bills.filter((b) => !b.is_transfer));
+            const transferBills = sortBills(bills.filter((b) => b.is_transfer));
+            return (
+              <>
+                <div className="panel">
+                  <div className="panel-header">
+                    <div className="panel-title">Bills</div>
+                    <div className="panel-count">{regularBills.length} total</div>
+                  </div>
+                  {regularBills.length === 0 ? (
+                    <div className="empty-state">No bills added yet</div>
+                  ) : regularBills.map(renderBillRow)}
+                </div>
+
+                <div className="panel" style={{ marginTop: "20px" }}>
+                  <div className="panel-header">
+                    <div className="panel-title">Transfers</div>
+                    <div className="panel-count">{transferBills.length} total</div>
+                  </div>
+                  <div style={{ fontSize: "12px", color: "#8B8FA8", padding: "2px 0 12px", lineHeight: 1.5 }}>
+                    Money that stays yours — groceries, gas, savings, spending money you move to your own accounts. These don't leave you, so they're kept separate from bills.
+                  </div>
+                  {transferBills.length === 0 ? (
+                    <div className="empty-state">No transfers yet — use “+ Add Transfer” above.</div>
+                  ) : transferBills.map(renderBillRow)}
+                </div>
+              </>
+            );
+          })()}
         </div>
       );
     }
