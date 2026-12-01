@@ -484,6 +484,7 @@ function Dashboard() {
   const [quickEditBillAmountId, setQuickEditBillAmountId] = useState(null);
   const [quickEditBillAmountVal, setQuickEditBillAmountVal] = useState("");
   const [showBillForm, setShowBillForm] = useState(false);
+  const [showAdvancedBill, setShowAdvancedBill] = useState(false);
   const [editingIncome, setEditingIncome] = useState(null);
   const [showIncomeForm, setShowIncomeForm] = useState(false);
   const [incomeName, setIncomeName] = useState("");
@@ -6836,6 +6837,7 @@ function Dashboard() {
                   onClick={() => {
                     const primaryAcct = accounts.find((a) => a.is_primary && !a.is_accumulating && a.account_type !== "savings") || accounts.find((a) => a.is_primary) || accounts[0];
                     setShowBillForm(true);
+                    setShowAdvancedBill(false);
                     setEditingBill(null);
                     setBillName("");
                     setBillAmount("");
@@ -6949,7 +6951,7 @@ function Dashboard() {
                     style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", color: "#F2F0EB", padding: "8px 12px", borderRadius: "6px", fontSize: "13px", fontFamily: "'Inter', sans-serif" }}
                   />
                 )}
-                {billFrequency !== "one-time" && (
+                {showAdvancedBill && billFrequency !== "one-time" && (
                   <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "6px", padding: "0 12px" }} title="Leave blank if this bill is already active. Set a date to start it in the future — e.g. a new savings transfer beginning next month.">
                     <span style={{ color: "#8B8FA8", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap", marginRight: "8px" }}>Starts on</span>
                     <input
@@ -6972,7 +6974,7 @@ function Dashboard() {
                     ))}
                   </select>
                 )}
-                {!isTransferItem && (
+                {!isTransferItem && showAdvancedBill && (
                 <select
                   value={billCategory}
                   onChange={(e) => setBillCategory(e.target.value)}
@@ -6995,7 +6997,15 @@ function Dashboard() {
                   ))}
                 </select>
               </div>
-              {!isTransferItem && (
+              <button
+                type="button"
+                onClick={() => setShowAdvancedBill((v) => !v)}
+                style={{ alignSelf: "flex-start", background: "none", border: "none", color: "#8B8FA8", cursor: "pointer", fontSize: "12px", fontFamily: "'Inter', sans-serif", padding: "2px 0", marginTop: "2px", display: "flex", alignItems: "center", gap: "4px" }}
+              >
+                {showAdvancedBill ? "▾" : "▸"} Advanced options
+                {!showAdvancedBill && <span style={{ opacity: 0.6 }}>· start date{!isTransferItem ? ", category, goals" : ""}</span>}
+              </button>
+              {!isTransferItem && showAdvancedBill && (
               <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", marginTop: "4px" }}>
                 <input
                   type="checkbox"
@@ -7005,7 +7015,7 @@ function Dashboard() {
                 <span style={{ fontSize: "13px", color: "#8B8FA8" }}>This is a goal / sinking-fund contribution</span>
               </label>
               )}
-              {isBillAccumulating && !isTransferItem && (
+              {isBillAccumulating && !isTransferItem && showAdvancedBill && (
                 <select
                   value={transferToAccountId}
                   onChange={(e) => setTransferToAccountId(e.target.value)}
