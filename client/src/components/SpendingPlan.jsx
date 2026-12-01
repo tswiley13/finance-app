@@ -31,7 +31,9 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
       })));
     } else {
       setRows([
-        { id: uid(), name: "Spending", amount: "", cadence: "weekly", kind: "spending" },
+        { id: uid(), name: "Groceries", amount: "", cadence: "weekly", kind: "spending" },
+        { id: uid(), name: "Gas", amount: "", cadence: "weekly", kind: "spending" },
+        { id: uid(), name: "Spending money", amount: "", cadence: "weekly", kind: "spending" },
         { id: uid(), name: "Savings", amount: "", cadence: "weekly", kind: "savings" },
       ]);
     }
@@ -102,8 +104,8 @@ export default function SpendingPlan({ open, categories, onClose, onSave }) {
             <Wallet size={18} style={{ color: "#38BDF8" }} />
           </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: "16px", fontWeight: 700, color: "#F0F6FC" }}>Weekly Budget</div>
-            <div style={{ fontSize: "12px", color: "#8B8FA8" }}>What you set aside each week</div>
+            <div style={{ fontSize: "16px", fontWeight: 700, color: "#F0F6FC" }}>Everyday Spending</div>
+            <div style={{ fontSize: "12px", color: "#8B8FA8" }}>Groceries, gas, savings — your week-to-week money</div>
           </div>
           <button onClick={onClose} aria-label="Close" style={{ background: "none", border: "none", color: "#8B8FA8", cursor: "pointer", padding: "4px" }}>
             <X size={20} />

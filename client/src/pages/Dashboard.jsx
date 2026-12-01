@@ -3035,10 +3035,10 @@ function Dashboard() {
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", position: "relative" }}>
               <button
                 onClick={() => setShowSpendingPlan(true)}
-                title="Set your weekly budget (spending, savings, etc.)"
+                title="Set your everyday spending (groceries, gas, savings, etc.)"
                 style={{ display: "flex", alignItems: "center", gap: "6px", height: "34px", padding: "0 12px", borderRadius: "8px", background: "rgba(56,189,248,0.12)", border: "1px solid rgba(56,189,248,0.35)", color: "#38BDF8", cursor: "pointer", fontSize: "13px", fontFamily: "'Inter', sans-serif", fontWeight: 600, flexShrink: 0 }}
               >
-                <Wallet size={14} /> Budget
+                <Wallet size={14} /> Spending
               </button>
               <button
                 onClick={() => setShowAdvisor(true)}
@@ -3250,10 +3250,10 @@ function Dashboard() {
                       {item.variableSpending > 0 && (
                         <div
                           onClick={(e) => { e.stopPropagation(); setShowSpendingPlan(true); }}
-                          title="Edit weekly budget"
+                          title="Edit everyday spending"
                           style={{ background: "rgba(56,189,248,0.06)", border: "1px solid rgba(56,189,248,0.18)", borderRadius: "8px", padding: "10px 12px", cursor: "pointer" }}
                         >
-                          <div style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600", marginBottom: "4px" }}>Budget</div>
+                          <div style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600", marginBottom: "4px" }}>Spending</div>
                           <div style={{ fontFamily: "'DM Mono', monospace", fontSize: "14px", color: "#38BDF8" }}>-${fmt(item.variableSpending)}</div>
                         </div>
                       )}
@@ -3499,10 +3499,10 @@ function Dashboard() {
                       <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
                         <div
                           onClick={() => setShowSpendingPlan(true)}
-                          title="Edit your weekly budget"
+                          title="Edit your everyday spending"
                           style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", cursor: "pointer" }}
                         >
-                          <span style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Weekly Budget</span>
+                          <span style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Everyday Spending</span>
                           <span style={{ fontSize: "10px", color: "#5C6080" }}>Edit</span>
                         </div>
                         {item.budgetItems.map((b, j) => {
