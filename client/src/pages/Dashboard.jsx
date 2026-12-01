@@ -3489,7 +3489,7 @@ function Dashboard() {
                                 {isPartial && <span style={{ fontSize: "9px", background: "rgba(251,191,36,0.15)", color: "#FBBF24", border: "1px solid rgba(251,191,36,0.3)", borderRadius: "4px", padding: "1px 6px", marginLeft: "7px", fontWeight: "600", letterSpacing: "0.06em", textTransform: "uppercase" }}>Partial</span>}
                               </div>
                               <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>
-                                {isPartial ? `$${fmt(effectivePaidAmount)} paid · $${fmt(remaining)} remaining` : (bill.frequency || "monthly") === "payday" ? "Every Pay Day" : (bill.frequency || "monthly") === "biweekly" ? "Biweekly" : `Due the ${bill.due_day}${getSuffix(bill.due_day)}`}
+                                {isPartial ? `$${fmt(effectivePaidAmount)} paid · $${fmt(remaining)} remaining` : (bill.frequency || "monthly") === "payday" ? "Each pay period" : (bill.frequency || "monthly") === "biweekly" ? "Biweekly" : `Due the ${bill.due_day}${getSuffix(bill.due_day)}`}
                               </div>
                             </div>
                             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
@@ -3756,7 +3756,7 @@ function Dashboard() {
                 </div>
               )}
               {(b.frequency || "monthly") === "payday"
-                ? <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "1px" }}>Every Pay Day</div>
+                ? <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "1px" }}>Each pay period</div>
                 : b.due_day > 0 && <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "1px" }}>Due the {b.due_day}{["st","nd","rd"][((b.due_day % 10) - 1)] || "th"}</div>
               }
             </div>
@@ -6907,7 +6907,7 @@ function Dashboard() {
                   <option value="monthly">Monthly</option>
                   <option value="semi-monthly">Semi-monthly (2 due dates)</option>
                   <option value="biweekly">Biweekly</option>
-                  <option value="payday">Every Pay Day</option>
+                  <option value="payday">Each pay period</option>
                   <option value="quarterly">Quarterly</option>
                   <option value="annually">Annually</option>
                   <option value="one-time">One-time payment</option>
@@ -6971,23 +6971,6 @@ function Dashboard() {
                       <option key={i} value={i + 1}>{m}</option>
                     ))}
                   </select>
-                )}
-                {!isTransferItem && (
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", color: "#F2F0EB", padding: "8px 12px", borderRadius: "6px", fontSize: "13px", fontFamily: "'Inter', sans-serif" }}
-                >
-                  <option value="" disabled>Payment method</option>
-                  <option value="auto">Auto</option>
-                  <option value="transfer">Transfer</option>
-                  <option value="zelle">Zelle</option>
-                  <option value="cashapp">Cash App</option>
-                  <option value="applepay">Apple Pay</option>
-                  <option value="venmo">Venmo</option>
-                  <option value="check">Check</option>
-                  <option value="manual">Manual</option>
-                </select>
                 )}
                 {!isTransferItem && (
                 <select
@@ -7109,7 +7092,7 @@ function Dashboard() {
                             const hasPartial = isBillDue(bill) && paidNow > 0 && remaining > 0;
                             if (hasPartial) return `$${fmt(paidNow)} paid · $${fmt(remaining)} remaining`;
                             const freq = bill.frequency || "monthly";
-                            const dueStr = freq === "payday" ? "Every Pay Day"
+                            const dueStr = freq === "payday" ? "Each pay period"
                               : freq === "biweekly" ? "Biweekly"
                               : freq === "quarterly" ? "Quarterly"
                               : freq === "annually" ? "Annually"
@@ -7118,7 +7101,7 @@ function Dashboard() {
                               : freq === "semi-monthly" && bill.due_day_2
                                 ? `Due the ${bill.due_day}${getSuffix(bill.due_day)} & ${bill.due_day_2}${getSuffix(bill.due_day_2)}`
                                 : `Due the ${bill.due_day}${getSuffix(bill.due_day)}`;
-                            return `${dueStr} · ${bill.category} · ${bill.payment_method}${!isBillDue(bill) ? " · PAID" : ""}`;
+                            return `${dueStr}${bill.category ? ` · ${bill.category}` : ""}${!isBillDue(bill) ? " · PAID" : ""}`;
                           })()}
                         </div>
                       </div>
@@ -7261,7 +7244,7 @@ function Dashboard() {
                             <option value="monthly">Monthly</option>
                             <option value="semi-monthly">Semi-monthly (2 due dates)</option>
                             <option value="biweekly">Biweekly</option>
-                            <option value="payday">Every Pay Day</option>
+                            <option value="payday">Each pay period</option>
                             <option value="quarterly">Quarterly</option>
                             <option value="annually">Annually</option>
                             <option value="one-time">One-time payment</option>
@@ -7314,29 +7297,6 @@ function Dashboard() {
                               />
                             </div>
                           )}
-                          <select
-                            value={paymentMethod}
-                            onChange={(e) => setPaymentMethod(e.target.value)}
-                            style={{
-                              background: "#2D2B45",
-                              border: "1px solid rgba(255,255,255,0.1)",
-                              color: "#F0F6FC",
-                              padding: "8px 12px",
-                              borderRadius: "6px",
-                              fontSize: "13px",
-                              fontFamily: "'Inter', sans-serif",
-                            }}
-                          >
-                            <option value="" disabled>Payment method</option>
-                            <option value="auto">Auto</option>
-                            <option value="transfer">Transfer</option>
-                            <option value="zelle">Zelle</option>
-                            <option value="cashapp">Cash App</option>
-                            <option value="applepay">Apple Pay</option>
-                            <option value="venmo">Venmo</option>
-                            <option value="check">Check</option>
-                            <option value="manual">Manual</option>
-                          </select>
                           <select
                             value={billCategory}
                             onChange={(e) => setBillCategory(e.target.value)}
@@ -7968,7 +7928,7 @@ function Dashboard() {
                                 <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>
                                   {getBillPaidAmount(bill.id, item.period.start_date) > 0 && !isBillPaidInPeriod(bill.id, item.period.start_date)
                                     ? `$${fmt(getBillPaidAmount(bill.id, item.period.start_date))} paid · $${fmt((bill.amount || 0) - getBillPaidAmount(bill.id, item.period.start_date))} remaining`
-                                    : (bill.frequency || "monthly") === "payday" ? "Every Pay Day" : (bill.frequency || "monthly") === "biweekly" ? "Biweekly" : `Due the ${bill.due_day}${getSuffix(bill.due_day)}`}
+                                    : (bill.frequency || "monthly") === "payday" ? "Each pay period" : (bill.frequency || "monthly") === "biweekly" ? "Biweekly" : `Due the ${bill.due_day}${getSuffix(bill.due_day)}`}
                                 </div>
                               </div>
                               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
