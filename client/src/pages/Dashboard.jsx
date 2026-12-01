@@ -3303,19 +3303,19 @@ function Dashboard() {
                         moved to your own accounts). Shown under Income, before bills. */}
                     {(() => {
                       const periodKey = item.period.start_date;
-                      const allTransfers = item.bills.filter(
-                        (b) => b.is_transfer && !skippedBillPeriods.has(`${b.id}-${periodKey}`),
-                      );
-                      if (allTransfers.length === 0) return null;
+                      const transferItems = item.bills.filter((b) => b.is_transfer);
+                      if (transferItems.length === 0) return null;
                       // Transfers behave exactly like bills — same payment record,
-                      // same editable amount — just worded "Transferred" not "Paid".
+                      // same editable amount, same skip — just worded "Transferred".
+                      const skippedT = transferItems.filter((b) => skippedBillPeriods.has(`${b.id}-${periodKey}`));
+                      const activeT = transferItems.filter((b) => !skippedBillPeriods.has(`${b.id}-${periodKey}`));
                       const isDone = (b) => {
                         const rec = getBillPaymentRecord(b.id, periodKey);
                         return !!rec && (rec.is_paid || (rec.paid_amount || 0) >= (b.amount || 0));
                       };
-                      const pending = allTransfers.filter((b) => !isDone(b));
-                      const done = allTransfers.filter((b) => isDone(b));
-                      const transferTotal = allTransfers.reduce((s, b) => s + getBillPeriodCost(b, periodKey), 0);
+                      const pending = activeT.filter((b) => !isDone(b));
+                      const done = activeT.filter((b) => isDone(b));
+                      const transferTotal = activeT.reduce((s, b) => s + getBillPeriodCost(b, periodKey), 0);
                       return (
                         <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
@@ -3371,6 +3371,7 @@ function Dashboard() {
                                     <div style={{ display: "flex", gap: "4px" }}>
                                       <button onClick={() => markBillPaid(b, b.amount, periodKey)} style={{ background: "rgba(56,189,248,0.1)", border: "1px solid rgba(56,189,248,0.3)", color: "#38BDF8", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "500" }}>Transferred</button>
                                       <button onClick={() => { setPendingPaidBill({ ...b, _key: `${b.id}-${periodKey}` }); setPendingPaidAmount(""); }} style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.3)", color: "#FBBF24", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>{isPartial ? "More" : "Partial"}</button>
+                                      <button onClick={() => skipBill(b.id, periodKey)} title="Skip this transfer this period — leave the money in your spending account" style={{ background: "rgba(248,113,113,0.06)", border: "1px solid rgba(248,113,113,0.25)", color: "#F87171", padding: "3px 7px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", lineHeight: 1 }}>✕</button>
                                     </div>
                                   )}
                                 </div>
@@ -3388,6 +3389,21 @@ function Dashboard() {
                                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                                   <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#5C6080", textDecoration: "line-through" }}>${fmt(getBillPaidAmount(b.id, periodKey) || getBillPeriodCost(b, periodKey))}</span>
                                   <button onClick={() => markBillUnpaid(b, periodKey)} style={{ background: "none", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "2px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "10px", fontFamily: "'Inter', sans-serif" }}>Undo</button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {skippedT.map((b, j) => {
+                            const dest = b.transfer_to_account_id ? accounts.find((a) => a.id === b.transfer_to_account_id) : null;
+                            return (
+                              <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: j < skippedT.length - 1 ? "1px solid rgba(255,255,255,0.03)" : "none", opacity: 0.45 }}>
+                                <div>
+                                  <div style={{ fontSize: "13px", color: "#8B8FA8", fontWeight: "500" }}>{b.name}</div>
+                                  <div style={{ fontSize: "11px", color: "#5C6080", marginTop: "2px" }}>Skipped{dest ? ` → ${dest.name}` : ""} · stayed in spending</div>
+                                </div>
+                                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                  <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#5C6080" }}>${fmt(b.amount || 0)}</span>
+                                  <button onClick={() => restoreBill(b.id, periodKey)} style={{ background: "none", border: "1px solid rgba(108,99,255,0.35)", color: "#6C63FF", padding: "2px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "10px", fontFamily: "'Inter', sans-serif" }}>Restore</button>
                                 </div>
                               </div>
                             );

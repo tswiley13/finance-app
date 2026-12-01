@@ -30,10 +30,14 @@ const cors = {
 // the cost) or "claude-opus-5-5" if Haiku's answers feel thin — one-line change.
 const MODEL = "claude-haiku-5-5";
 // Multi-step plans ("pay for a cruise by March, buy plane tickets in January")
-// run long. 2048 was truncating them before any text came back; 4096 gives the
-// model room to lay out a full plan without blowing up cost on short answers
-// (you only pay for what it actually generates).
-const MAX_TOKENS = 4096;
+// run long. Haiku 5.5 runs ADAPTIVE THINKING ON by default when `thinking` is
+// omitted — those thinking tokens count against max_tokens and come back as
+// empty-text blocks, so a multi-part question could burn the whole budget
+// before any answer text (stop_reason "max_tokens", empty reply → the "cut off"
+// message). We disable thinking below (this is concise arithmetic coaching, not
+// deep reasoning), so the full budget goes to the answer. 8192 gives long
+// multi-goal plans room; you only pay for what's actually generated (~$0.50/1M).
+const MAX_TOKENS = 8192;
 
 // Guardrails so one request can't balloon the bill or the context.
 const MAX_SUMMARY_CHARS = 60_000; // the full summary is a few KB; this is slack
@@ -57,6 +61,7 @@ const PERSONA = [
   "- Never guarantee outcomes. Use ranges and 'this depends on…' where honest.",
   "- Be encouraging and non-judgmental about money. No shaming.",
   "- Keep replies concise and skimmable — short paragraphs or tight bullet lists, not walls of text.",
+  "- Reply with the answer directly. Do not include any internal or system XML tags in your response.",
 ].join("\n");
 
 Deno.serve(async (req) => {
@@ -133,7 +138,10 @@ Deno.serve(async (req) => {
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
       },
-      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system, messages }),
+      // thinking disabled: Haiku 5.5 thinks by default and would eat max_tokens
+      // with invisible reasoning. This is a concise coach — give all tokens to
+      // the answer. (Accepted at Haiku 5.5's default effort.)
+      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, thinking: { type: "disabled" }, system, messages }),
     });
 
     if (!anthropicRes.ok) {
@@ -153,8 +161,9 @@ Deno.serve(async (req) => {
       : "";
 
     // When there's no text to show, say WHY instead of a generic "try again."
-    // stop_reason tells us: "max_tokens" = ran out of room (shouldn't happen now
-    // that MAX_TOKENS is 4096, but surface it if it does); "refusal" = the model
+    // stop_reason tells us: "max_tokens" = ran out of room (rare now that
+    // thinking is disabled and MAX_TOKENS is 8192, but surface it if it does);
+    // "refusal" = the model
     // declined. Anything else with empty content is logged so it shows up in the
     // function logs for diagnosis.
     let fallback = "";
