@@ -3259,63 +3259,10 @@ function Dashboard() {
                       )}
                     </div>
 
-                    {/* Distribution: where this period's money moves. If the only
-                        destination is checking (simple setup), show a plain Bills
-                        total; otherwise list each account to move money into. */}
-                    {(() => {
-                      const dist = item.distribution || [];
-                      const moves = dist.filter((g) => !g.isChecking);
-                      const checking = dist.find((g) => g.isChecking);
-                      const carryTotal = item.isCurrent ? carryOverBills.reduce((s, b) => s + (b.amount || 0), 0) : 0;
-                      if (moves.length === 0) {
-                        const total = (checking?.amount || 0) + carryTotal;
-                        return (
-                          <div style={{ marginTop: "8px", background: "rgba(255,255,255,0.03)", borderRadius: "8px", padding: "10px 12px" }}>
-                            <div style={{ fontSize: "9px", color: "#8B8FA8", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600", marginBottom: "4px" }}>Bills</div>
-                            <div style={{ fontFamily: "'DM Mono', monospace", fontSize: "14px", color: total > 0 ? "#F87171" : "#8B8FA8" }}>{total > 0 ? `$${fmt(total)}` : "—"}</div>
-                            {carryTotal > 0 && <div style={{ fontSize: "9px", color: "#FBBF24", marginTop: "3px" }}>incl. ${fmt(carryTotal)} carried</div>}
-                          </div>
-                        );
-                      }
-                      return (
-                        <div style={{ marginTop: "8px", background: "rgba(96,165,250,0.05)", border: "1px solid rgba(96,165,250,0.15)", borderRadius: "8px", padding: "10px 12px" }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                            <span style={{ fontSize: "9px", color: "#60A5FA", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600" }}>Move to</span>
-                            {item.isCurrent && (() => {
-                              const allDone = moves.every((g) => (transfers[g.key] || 0) + 0.01 >= g.amount);
-                              const leftTotal = moves.reduce((s, g) => s + Math.max(0, g.amount - (transfers[g.key] || 0)), 0);
-                              return moves.length > 0 ? (
-                                <span style={{ fontSize: "9px", color: allDone ? "#4ADE80" : "#8B8FA8", letterSpacing: "0.06em", textTransform: "uppercase", fontWeight: "600" }}>
-                                  {allDone ? "✓ All moved" : `$${fmt(leftTotal)} left to move`}
-                                </span>
-                              ) : null;
-                            })()}
-                          </div>
-                          {moves.map((g, j) => {
-                            const periodKey = item.period.start_date;
-                            return (
-                              <MoveRow
-                                key={j}
-                                name={g.name}
-                                isSavings={g.isSavings}
-                                needed={g.amount}
-                                transferred={transfers[g.key] || 0}
-                                isCurrent={item.isCurrent}
-                                fmt={fmt}
-                                onSave={(amt) => amt > 0 ? markMoveDone(g.key, amt, periodKey) : unmarkMoveDone(g.key, periodKey)}
-                              />
-                            );
-                          })}
-                          {checking && checking.amount > 0 && (
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 0" }}>
-                              <span style={{ fontSize: "13px", color: "#8B8FA8" }}>Paid from checking</span>
-                              <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#8B8FA8" }}>${fmt(checking.amount)}</span>
-                            </div>
-                          )}
-                          {carryTotal > 0 && <div style={{ fontSize: "9px", color: "#FBBF24", marginTop: "6px" }}>incl. ${fmt(carryTotal)} carried over</div>}
-                        </div>
-                      );
-                    })()}
+                    {/* The old "Move to" distribution panel was removed: transfers
+                        are now interactive line items in the Transfers section below
+                        (mark Transferred, edit the amount), and bills live in the
+                        Bills section — so the aggregated funding panel was redundant. */}
 
                     {/* Income list */}
                     {item.incomeItems.length > 0 && (
@@ -3356,26 +3303,92 @@ function Dashboard() {
                         moved to your own accounts). Shown under Income, before bills. */}
                     {(() => {
                       const periodKey = item.period.start_date;
-                      const transferBills = item.bills.filter(
+                      const allTransfers = item.bills.filter(
                         (b) => b.is_transfer && !skippedBillPeriods.has(`${b.id}-${periodKey}`),
                       );
-                      if (transferBills.length === 0) return null;
-                      const transferTotal = transferBills.reduce((s, b) => s + getBillPeriodCost(b, periodKey), 0);
+                      if (allTransfers.length === 0) return null;
+                      // Transfers behave exactly like bills — same payment record,
+                      // same editable amount — just worded "Transferred" not "Paid".
+                      const isDone = (b) => {
+                        const rec = getBillPaymentRecord(b.id, periodKey);
+                        return !!rec && (rec.is_paid || (rec.paid_amount || 0) >= (b.amount || 0));
+                      };
+                      const pending = allTransfers.filter((b) => !isDone(b));
+                      const done = allTransfers.filter((b) => isDone(b));
+                      const transferTotal = allTransfers.reduce((s, b) => s + getBillPeriodCost(b, periodKey), 0);
                       return (
                         <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
                             <span style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Transfers</span>
                             <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "11px", color: "#5C6080" }}>${fmt(transferTotal)}</span>
                           </div>
-                          {transferBills.map((b, j) => {
+                          {pending.map((b, j) => {
+                            const dest = b.transfer_to_account_id ? accounts.find((a) => a.id === b.transfer_to_account_id) : null;
+                            const moved = getBillPaidAmount(b.id, periodKey);
+                            const planned = b.amount || 0;
+                            const remaining = planned - moved;
+                            const isPartial = moved > 0;
+                            const isLast = j === pending.length - 1 && done.length === 0;
+                            return (
+                              <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: isLast ? "none" : "1px solid rgba(255,255,255,0.04)" }}>
+                                <div>
+                                  <div style={{ fontSize: "13px", color: "#F0F6FC", fontWeight: "500" }}>
+                                    {b.name}
+                                    {isPartial && <span style={{ fontSize: "9px", background: "rgba(251,191,36,0.15)", color: "#FBBF24", border: "1px solid rgba(251,191,36,0.3)", borderRadius: "4px", padding: "1px 6px", marginLeft: "7px", fontWeight: "600", letterSpacing: "0.06em", textTransform: "uppercase" }}>Partial</span>}
+                                  </div>
+                                  <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>
+                                    {isPartial ? `$${fmt(moved)} moved · $${fmt(remaining)} left` : (dest ? `→ ${dest.name}` : "Stays with you")}
+                                  </div>
+                                </div>
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                  {quickEditBillAmountId === b.id ? (
+                                    <input
+                                      type="number"
+                                      value={quickEditBillAmountVal}
+                                      onChange={(e) => setQuickEditBillAmountVal(e.target.value)}
+                                      onBlur={() => saveBillAmount(b.id, quickEditBillAmountVal)}
+                                      onKeyDown={(e) => { if (e.key === "Enter") saveBillAmount(b.id, quickEditBillAmountVal); if (e.key === "Escape") setQuickEditBillAmountId(null); }}
+                                      autoFocus
+                                      onFocus={(e) => e.target.select()}
+                                      style={{ background: "#2D2B45", border: "1px solid #38BDF8", color: "#F0F6FC", padding: "3px 6px", borderRadius: "5px", fontSize: "13px", fontFamily: "'DM Mono', monospace", width: "80px", textAlign: "right" }}
+                                    />
+                                  ) : (
+                                    <span
+                                      onClick={() => { setQuickEditBillAmountId(b.id); setQuickEditBillAmountVal(b.amount); }}
+                                      title="Click to edit the planned amount"
+                                      style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isPartial ? "#FBBF24" : "#38BDF8", cursor: "pointer" }}
+                                    >
+                                      ${fmt(isPartial ? remaining : planned)}
+                                    </span>
+                                  )}
+                                  {pendingPaidBill?._key === `${b.id}-${periodKey}` ? (
+                                    <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                                      <input type="text" inputMode="decimal" value={pendingPaidAmount} onChange={(e) => setPendingPaidAmount(e.target.value)} autoFocus placeholder="Amt moved" style={{ width: "90px", background: "#13111F", border: "1px solid rgba(56,189,248,0.4)", borderRadius: "5px", color: "#F0F6FC", padding: "3px 6px", fontSize: "11px", fontFamily: "'DM Mono', monospace", outline: "none" }} />
+                                      <button onClick={() => { markBillPaid(pendingPaidBill, pendingPaidAmount, periodKey); setPendingPaidBill(null); }} style={{ background: "rgba(56,189,248,0.15)", border: "1px solid rgba(56,189,248,0.4)", color: "#38BDF8", padding: "3px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "600" }}>✓</button>
+                                      <button onClick={() => setPendingPaidBill(null)} style={{ background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "3px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>✕</button>
+                                    </div>
+                                  ) : (
+                                    <div style={{ display: "flex", gap: "4px" }}>
+                                      <button onClick={() => markBillPaid(b, b.amount, periodKey)} style={{ background: "rgba(56,189,248,0.1)", border: "1px solid rgba(56,189,248,0.3)", color: "#38BDF8", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "500" }}>Transferred</button>
+                                      <button onClick={() => { setPendingPaidBill({ ...b, _key: `${b.id}-${periodKey}` }); setPendingPaidAmount(""); }} style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.3)", color: "#FBBF24", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>{isPartial ? "More" : "Partial"}</button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {done.map((b, j) => {
                             const dest = b.transfer_to_account_id ? accounts.find((a) => a.id === b.transfer_to_account_id) : null;
                             return (
-                              <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: j < transferBills.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
+                              <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: j < done.length - 1 ? "1px solid rgba(255,255,255,0.03)" : "none", opacity: 0.5 }}>
                                 <div>
-                                  <div style={{ fontSize: "13px", color: "#F0F6FC", fontWeight: "500" }}>{b.name}</div>
-                                  <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>{dest ? `→ ${dest.name}` : "Stays with you"}</div>
+                                  <div style={{ fontSize: "13px", color: "#8B8FA8", fontWeight: "500", textDecoration: "line-through" }}>{b.name}</div>
+                                  <div style={{ fontSize: "11px", color: "#5C6080", marginTop: "2px" }}>Transferred{dest ? ` → ${dest.name}` : ""}</div>
                                 </div>
-                                <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#38BDF8" }}>${fmt(getBillPeriodCost(b, periodKey))}</span>
+                                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                  <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#5C6080", textDecoration: "line-through" }}>${fmt(getBillPaidAmount(b.id, periodKey) || getBillPeriodCost(b, periodKey))}</span>
+                                  <button onClick={() => markBillUnpaid(b, periodKey)} style={{ background: "none", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "2px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "10px", fontFamily: "'Inter', sans-serif" }}>Undo</button>
+                                </div>
                               </div>
                             );
                           })}
@@ -3439,8 +3452,13 @@ function Dashboard() {
                       const paidBills = activeBills.filter(b => isFullyPaid(b));
 
                       if (activeBills.length === 0 && skippedBills.length === 0) return null;
+                      const billsTotal = activeBills.reduce((s, b) => s + getBillPeriodCost(b, periodKey), 0);
                       return (
                       <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                          <span style={{ fontSize: "9px", color: "#F87171", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Bills</span>
+                          <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "11px", color: "#5C6080" }}>${fmt(billsTotal)}</span>
+                        </div>
                         {unpaidBills.map((bill, j) => {
                           const paidThisPeriod = isBillPaidInPeriod(bill.id, periodKey);
                           const effectivePaidAmount = getBillPaidAmount(bill.id, periodKey);
