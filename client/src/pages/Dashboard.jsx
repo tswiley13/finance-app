@@ -6800,6 +6800,7 @@ function Dashboard() {
                 <button
                   key={opt.label}
                   onClick={() => {
+                    const primaryAcct = accounts.find((a) => a.is_primary && !a.is_accumulating && a.account_type !== "savings") || accounts.find((a) => a.is_primary) || accounts[0];
                     setShowBillForm(true);
                     setEditingBill(null);
                     setBillName("");
@@ -6807,12 +6808,14 @@ function Dashboard() {
                     setDueDay("");
                     setBillDueDate("");
                     setBillStartDate("");
-                    setPaymentMethod("");
+                    // Transfers come out of your main account by default and the
+                    // "method" is just the transfer itself — so neither is asked.
+                    setPaymentMethod(opt.transfer ? "transfer" : "");
                     setBillCategory("");
                     setBillOwner("joint");
-                    setBillAccountId("");
+                    setBillAccountId(opt.transfer ? (primaryAcct?.id || "") : "");
                     setIsVariable(false);
-                    setBillFrequency("");
+                    setBillFrequency(opt.transfer ? "payday" : "");
                     setBillDueDay2("");
                     setIsBillAccumulating(false);
                     setIsTransferItem(opt.transfer);
@@ -6842,10 +6845,10 @@ function Dashboard() {
               <div className="panel-header">
                 <div className="panel-title">{isTransferItem ? "New Transfer" : "New Bill"}</div>
               </div>
-              {billTypeToggle()}
+              {!isTransferItem && billTypeToggle()}
               <div className="form-grid">
                 <input
-                  placeholder="Bill name"
+                  placeholder={isTransferItem ? "What for? (Food, Gas, Savings…)" : "Bill name"}
                   value={billName}
                   onChange={(e) => setBillName(e.target.value)}
                   style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", color: "#F2F0EB", padding: "8px 12px", borderRadius: "6px", fontSize: "13px", fontFamily: "'Inter', sans-serif" }}
@@ -6935,6 +6938,7 @@ function Dashboard() {
                     ))}
                   </select>
                 )}
+                {!isTransferItem && (
                 <select
                   value={paymentMethod}
                   onChange={(e) => setPaymentMethod(e.target.value)}
@@ -6950,6 +6954,8 @@ function Dashboard() {
                   <option value="check">Check</option>
                   <option value="manual">Manual</option>
                 </select>
+                )}
+                {!isTransferItem && (
                 <select
                   value={billCategory}
                   onChange={(e) => setBillCategory(e.target.value)}
@@ -6960,14 +6966,15 @@ function Dashboard() {
                     <option key={i} value={cat.name}>{cat.name}</option>
                   ))}
                 </select>
+                )}
                 <select
-                  value={billAccountId}
-                  onChange={(e) => setBillAccountId(e.target.value)}
+                  value={isTransferItem ? transferToAccountId : billAccountId}
+                  onChange={(e) => (isTransferItem ? setTransferToAccountId(e.target.value) : setBillAccountId(e.target.value))}
                   style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", color: "#F2F0EB", padding: "8px 12px", borderRadius: "6px", fontSize: "13px", fontFamily: "'Inter', sans-serif" }}
                 >
-                  <option value="">{isTransferItem ? "Which account does it come out of?" : isBillAccumulating ? "Transfer from which account?" : "Which account pays this?"}</option>
+                  <option value="">{isTransferItem ? "Transfer to which account?" : isBillAccumulating ? "Transfer from which account?" : "Which account pays this?"}</option>
                   {accounts.map((acct, i) => (
-                    <option key={i} value={acct.id}>{acct.name}</option>
+                    <option key={i} value={acct.id}>{acct.name}{isTransferItem && (acct.is_accumulating ? " (goal)" : acct.account_type === "savings" ? " (savings)" : "")}</option>
                   ))}
                 </select>
               </div>
