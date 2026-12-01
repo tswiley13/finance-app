@@ -8,6 +8,19 @@ struct Household: Codable, Identifiable {
     var name: String
     var inviteCode: String?
     var monthlyDiscretionary: Double?
+    var variableSpending: [VariableSpendingLine]?
+}
+
+// A weekly-budget line (groceries, gas, "Savings", …). Stored on the household
+// as a jsonb array. Mirrors the web/shared shape { id, name, amount, cadence,
+// kind }. `kind == "savings"` means the line is set aside as savings (web grows
+// a projected Savings balance from it); on macOS it still reduces End Balance.
+struct VariableSpendingLine: Codable, Identifiable {
+    var id: String?
+    var name: String?
+    var amount: Double?
+    var cadence: String?   // "weekly" | "monthly"
+    var kind: String?      // "spending" | "savings"
 }
 
 struct Member: Codable, Identifiable {

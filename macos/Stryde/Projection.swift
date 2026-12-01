@@ -35,6 +35,7 @@ struct Projection {
     let billSkips: Set<String>
     let earlyPayments: Set<String>
     let transfers: [String: Double]
+    var variableSpending: [VariableSpendingLine] = []
 
     private let cal: Calendar = {
         var c = Calendar(identifier: .gregorian); c.timeZone = .current; return c
@@ -294,6 +295,27 @@ struct Projection {
         return (label, total, p.startDate)
     }
 
+    // MARK: variable (weekly) spending
+
+    // What the user's weekly-budget lines cost over a period. The current period
+    // counts only days from `today` forward — spending before today is already
+    // in the live balance, so counting the whole period would double-subtract.
+    // Mirrors shared/src/finance.js periodVariableSpending. `savingsOnly`
+    // restricts to lines tagged kind == "savings".
+    private func periodVariableSpending(_ pStart: Date, _ pEnd: Date, current: Bool, savingsOnly: Bool = false) -> Double {
+        guard !variableSpending.isEmpty else { return 0 }
+        let startRef = (current && today > pStart) ? today : pStart
+        let days = max(0, pEnd.timeIntervalSince(startRef) / 86_400)  // seconds → days
+        if days <= 0 { return 0 }
+        return variableSpending.reduce(0.0) { sum, c in
+            if savingsOnly && c.kind != "savings" { return sum }
+            let amount = c.amount ?? 0
+            if amount <= 0 { return sum }
+            let perDay = (c.cadence == "monthly") ? amount / 30.4375 : amount / 7
+            return sum + perDay * days
+        }
+    }
+
     // MARK: main computation
 
     func compute() -> (tiles: ProjectionTiles, rows: [PeriodRow]) {
@@ -371,8 +393,13 @@ struct Projection {
                 return sum + billPeriodCost(b, pk)
             }
 
+            // Variable (weekly) spending — groceries, gas, the "Savings" set-aside,
+            // etc. Subtracting it turns End Balance from a bills-only ceiling into a
+            // realistic forecast, matching web and mobile.
+            let variableSpend = periodVariableSpending(pStart, pEnd, current: isCurrent)
+
             let startBalance = running
-            let endBalance = startBalance + pendingIncome - billsForEnd
+            let endBalance = startBalance + pendingIncome - billsForEnd - variableSpend
             running = endBalance
 
             rows.append(PeriodRow(
@@ -434,11 +461,18 @@ struct Projection {
             }
         }
 
+        // Bills Remaining is net of what's already funded (money moved into a
+        // dedicated bills account is set aside, so those bills are covered). This
+        // keeps the four tiles reconciling exactly — availableThisMonth =
+        // availableNow + income − billsRemaining — including for multi-account
+        // pre-funders. No-op for single-account users (funded == 0).
+        let billsRemainingNet = max(0, billsRemaining - funded)
+
         var tiles = ProjectionTiles()
         tiles.availableNow = availableNow
         tiles.incomeThisMonth = incomeThisMonth
-        tiles.billsRemaining = billsRemaining
-        tiles.availableThisMonth = availableNow + incomeThisMonth - billsRemaining + funded
+        tiles.billsRemaining = billsRemainingNet
+        tiles.availableThisMonth = availableNow + incomeThisMonth - billsRemainingNet
         return (tiles, rows)
     }
 }
@@ -447,6 +481,7 @@ extension AppStore {
     var projection: Projection {
         Projection(accounts: accounts, income: income, bills: bills, payPeriods: payPeriods,
                    billPayments: billPayments, billSkips: billSkips,
-                   earlyPayments: earlyPayments, transfers: transfers)
+                   earlyPayments: earlyPayments, transfers: transfers,
+                   variableSpending: household?.variableSpending ?? [])
     }
 }
