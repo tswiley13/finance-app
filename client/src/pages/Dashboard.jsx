@@ -2912,7 +2912,22 @@ function Dashboard() {
           }))
           .filter((b) => b.amount > 0);
 
-        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, savingsBudgetAdded: savingsBudget, endBalance, savingsStart, savingsEnd, isCurrent, billItems, budgetItems };
+        // Per non-primary "bills" account: how much still needs to move IN to
+        // cover this period's unpaid, non-skipped bills assigned to it. Mirrors the
+        // current-period End Balance netting (unpaidTotalByAcct) exactly, so the
+        // "Move to <account>" rows and the projection never disagree. Transfer
+        // bills are excluded automatically — their source account_id is primary.
+        const fundingByAcct = {};
+        item.bills.forEach((b) => {
+          if (skippedBillPeriods.has(`${b.id}-${periodKey}`)) return;
+          if (isBillPaidInPeriod(b.id, periodKey)) return;
+          if (!b.account_id) return;
+          const acct = accounts.find((a) => a.id === b.account_id);
+          if (!acct || acct.is_accumulating || acct.is_primary) return;
+          fundingByAcct[b.account_id] = (fundingByAcct[b.account_id] || 0) + getBillPeriodCost(b, periodKey);
+        });
+
+        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, savingsBudgetAdded: savingsBudget, endBalance, savingsStart, savingsEnd, isCurrent, billItems, budgetItems, fundingByAcct };
       });
 
       // Monthly summary — based on current calendar month only
@@ -3305,7 +3320,17 @@ function Dashboard() {
                     {(() => {
                       const periodKey = item.period.start_date;
                       const transferItems = item.bills.filter((b) => b.is_transfer);
-                      if (transferItems.length === 0) return null;
+                      // "Move to <account>" funding — how much to move into each
+                      // dedicated bills account to cover this period's bills. Same
+                      // figure the End Balance nets, so they never disagree.
+                      const fundingGroups = Object.entries(item.fundingByAcct || {})
+                        .map(([acctId, needed]) => {
+                          const acct = accounts.find((a) => a.id === acctId);
+                          return { acctId, name: acct?.name || "Bills account", needed };
+                        })
+                        .filter((g) => g.needed > 0.009)
+                        .sort((a, b) => b.needed - a.needed);
+                      if (transferItems.length === 0 && fundingGroups.length === 0) return null;
                       // Transfers behave exactly like bills — same payment record,
                       // same editable amount, same skip — just worded "Transferred".
                       const skippedT = transferItems.filter((b) => skippedBillPeriods.has(`${b.id}-${periodKey}`));
@@ -3317,11 +3342,13 @@ function Dashboard() {
                       const pending = activeT.filter((b) => !isDone(b));
                       const done = activeT.filter((b) => isDone(b));
                       const transferTotal = activeT.reduce((s, b) => s + getBillPeriodCost(b, periodKey), 0);
+                      const fundingTotal = fundingGroups.reduce((s, g) => s + g.needed, 0);
+                      const hasTransferRows = pending.length > 0 || done.length > 0 || skippedT.length > 0;
                       return (
                         <div style={{ marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "12px" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
                             <span style={{ fontSize: "9px", color: "#38BDF8", letterSpacing: "0.12em", textTransform: "uppercase", fontWeight: "600" }}>Transfers</span>
-                            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "11px", color: "#5C6080" }}>${fmt(transferTotal)}</span>
+                            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "11px", color: "#5C6080" }}>${fmt(transferTotal + fundingTotal)}</span>
                           </div>
                           {pending.map((b, j) => {
                             const dest = b.transfer_to_account_id ? accounts.find((a) => a.id === b.transfer_to_account_id) : null;
@@ -3409,6 +3436,23 @@ function Dashboard() {
                               </div>
                             );
                           })}
+                          {fundingGroups.length > 0 && (
+                            <div style={{ marginTop: hasTransferRows ? "6px" : "0", paddingTop: hasTransferRows ? "8px" : "0", borderTop: hasTransferRows ? "1px dashed rgba(255,255,255,0.07)" : "none" }}>
+                              <div style={{ fontSize: "10px", color: "#8B8FA8", marginBottom: "2px" }}>Move to cover this period's bills</div>
+                              {fundingGroups.map((g) => (
+                                <MoveRow
+                                  key={g.acctId}
+                                  name={g.name}
+                                  isSavings={false}
+                                  needed={g.needed}
+                                  transferred={item.isCurrent ? transfers[g.acctId] : 0}
+                                  isCurrent={item.isCurrent}
+                                  onSave={(total) => (total > 0 ? markMoveDone(g.acctId, total, periodKey) : unmarkMoveDone(g.acctId, periodKey))}
+                                  fmt={fmt}
+                                />
+                              ))}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
