@@ -515,6 +515,8 @@ function Dashboard() {
   const [transferringId, setTransferringId] = useState(null);
   const [transferAmount, setTransferAmount] = useState("");
   const [transfers, setTransfers] = useState({});
+  const [fundingPartial, setFundingPartial] = useState(null); // acctId whose "amount moved" input is open
+  const [fundingPartialVal, setFundingPartialVal] = useState("");
   const [setAsideDone, setSetAsideDone] = useState({});
   const [quickEditIncomeId, setQuickEditIncomeId] = useState(null);
   const [quickEditIncomeAmount, setQuickEditIncomeAmount] = useState("");
@@ -3439,18 +3441,59 @@ function Dashboard() {
                           {fundingGroups.length > 0 && (
                             <div style={{ marginTop: hasTransferRows ? "6px" : "0", paddingTop: hasTransferRows ? "8px" : "0", borderTop: hasTransferRows ? "1px dashed rgba(255,255,255,0.07)" : "none" }}>
                               <div style={{ fontSize: "10px", color: "#8B8FA8", marginBottom: "2px" }}>Move to cover this period's bills</div>
-                              {fundingGroups.map((g) => (
-                                <MoveRow
-                                  key={g.acctId}
-                                  name={g.name}
-                                  isSavings={false}
-                                  needed={g.needed}
-                                  transferred={item.isCurrent ? transfers[g.acctId] : 0}
-                                  isCurrent={item.isCurrent}
-                                  onSave={(total) => (total > 0 ? markMoveDone(g.acctId, total, periodKey) : unmarkMoveDone(g.acctId, periodKey))}
-                                  fmt={fmt}
-                                />
-                              ))}
+                              {fundingGroups.map((g, j) => {
+                                const moved = item.isCurrent ? Math.min(transfers[g.acctId] || 0, g.needed) : 0;
+                                const remaining = Math.max(0, g.needed - moved);
+                                const isPartial = moved > 0;
+                                const done = item.isCurrent && remaining < 0.01;
+                                const isLast = j === fundingGroups.length - 1;
+                                if (done) {
+                                  return (
+                                    <div key={g.acctId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: isLast ? "none" : "1px solid rgba(255,255,255,0.03)", opacity: 0.5 }}>
+                                      <div>
+                                        <div style={{ fontSize: "13px", color: "#8B8FA8", fontWeight: "500", textDecoration: "line-through" }}>{g.name}</div>
+                                        <div style={{ fontSize: "11px", color: "#5C6080", marginTop: "2px" }}>Transferred → {g.name}</div>
+                                      </div>
+                                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                        <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#5C6080", textDecoration: "line-through" }}>${fmt(moved)}</span>
+                                        <button onClick={() => unmarkMoveDone(g.acctId, periodKey)} style={{ background: "none", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "2px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "10px", fontFamily: "'Inter', sans-serif" }}>Undo</button>
+                                      </div>
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div key={g.acctId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: isLast ? "none" : "1px solid rgba(255,255,255,0.04)" }}>
+                                    <div>
+                                      <div style={{ fontSize: "13px", color: "#F0F6FC", fontWeight: "500" }}>
+                                        {g.name}
+                                        {isPartial && <span style={{ fontSize: "9px", background: "rgba(251,191,36,0.15)", color: "#FBBF24", border: "1px solid rgba(251,191,36,0.3)", borderRadius: "4px", padding: "1px 6px", marginLeft: "7px", fontWeight: "600", letterSpacing: "0.06em", textTransform: "uppercase" }}>Partial</span>}
+                                      </div>
+                                      <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>
+                                        {isPartial ? `$${fmt(moved)} moved · $${fmt(remaining)} left` : `→ ${g.name}`}
+                                      </div>
+                                    </div>
+                                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                      {fundingPartial === g.acctId ? (
+                                        <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                                          <input type="text" inputMode="decimal" value={fundingPartialVal} onChange={(e) => setFundingPartialVal(e.target.value)} autoFocus placeholder="Amt moved" onKeyDown={(e) => { if (e.key === "Enter") { const add = parseFloat(fundingPartialVal) || 0; if (add > 0) markMoveDone(g.acctId, Math.min(g.needed, moved + add), periodKey); setFundingPartial(null); setFundingPartialVal(""); } if (e.key === "Escape") { setFundingPartial(null); setFundingPartialVal(""); } }} style={{ width: "90px", background: "#13111F", border: "1px solid rgba(56,189,248,0.4)", borderRadius: "5px", color: "#F0F6FC", padding: "3px 6px", fontSize: "11px", fontFamily: "'DM Mono', monospace", outline: "none" }} />
+                                          <button onClick={() => { const add = parseFloat(fundingPartialVal) || 0; if (add > 0) markMoveDone(g.acctId, Math.min(g.needed, moved + add), periodKey); setFundingPartial(null); setFundingPartialVal(""); }} style={{ background: "rgba(56,189,248,0.15)", border: "1px solid rgba(56,189,248,0.4)", color: "#38BDF8", padding: "3px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "600" }}>✓</button>
+                                          <button onClick={() => { setFundingPartial(null); setFundingPartialVal(""); }} style={{ background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "3px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>✕</button>
+                                        </div>
+                                      ) : (
+                                        <>
+                                          <span onClick={() => { if (item.isCurrent) { setFundingPartial(g.acctId); setFundingPartialVal(""); } }} title={item.isCurrent ? "Click to enter the amount you moved" : undefined} style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isPartial ? "#FBBF24" : "#38BDF8", cursor: item.isCurrent ? "pointer" : "default" }}>${fmt(item.isCurrent ? remaining : g.needed)}</span>
+                                          {item.isCurrent && (
+                                            <div style={{ display: "flex", gap: "4px" }}>
+                                              <button onClick={() => markMoveDone(g.acctId, g.needed, periodKey)} style={{ background: "rgba(56,189,248,0.1)", border: "1px solid rgba(56,189,248,0.3)", color: "#38BDF8", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "500" }}>Transferred</button>
+                                              <button onClick={() => { setFundingPartial(g.acctId); setFundingPartialVal(""); }} style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.3)", color: "#FBBF24", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>{isPartial ? "More" : "Partial"}</button>
+                                            </div>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
