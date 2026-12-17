@@ -3304,7 +3304,29 @@ function Dashboard() {
                                 </div>
                               </div>
                               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                                <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isEarlyReceived ? "#4ADE80" : "#8B8FA8" }}>+${fmt(inc.fixed_amount || 0)}</span>
+                                {quickEditIncomeId === inc.id ? (
+                                  <input
+                                    type="number"
+                                    value={quickEditIncomeAmount}
+                                    onChange={(e) => setQuickEditIncomeAmount(e.target.value)}
+                                    onBlur={() => updateIncomeAmount(inc.id, quickEditIncomeAmount)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") updateIncomeAmount(inc.id, quickEditIncomeAmount);
+                                      if (e.key === "Escape") setQuickEditIncomeId(null);
+                                    }}
+                                    autoFocus
+                                    onFocus={(e) => e.target.select()}
+                                    style={{ background: "#2D2B45", border: "1px solid #6C63FF", color: "#F0F6FC", padding: "3px 6px", borderRadius: "5px", fontSize: "13px", fontFamily: "'DM Mono', monospace", width: "90px", textAlign: "right" }}
+                                  />
+                                ) : (
+                                  <span
+                                    onClick={() => { setQuickEditIncomeId(inc.id); setQuickEditIncomeAmount(inc.fixed_amount || 0); }}
+                                    title="Click to edit amount"
+                                    style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isEarlyReceived ? "#4ADE80" : "#8B8FA8", cursor: "pointer" }}
+                                  >
+                                    +${fmt(inc.fixed_amount || 0)}
+                                  </span>
+                                )}
                                 {isEarlyReceived ? (
                                   <button onClick={() => unmarkIncomeReceived(inc.id, periodKey)} style={{ background: "none", border: "none", color: "#8B8FA8", cursor: "pointer", fontSize: "10px", fontFamily: "'Inter', sans-serif", padding: 0, textDecoration: "underline" }}>Undo</button>
                                 ) : isFuture ? (
