@@ -42,6 +42,7 @@ export function StrydeDataProvider({ children }) {
     billPayments: {},
     skippedBillPeriods: new Set(),
     earlyPayments: new Set(),
+    incomeOverrides: {},
     transfers: {},
     nextTransfers: {},
   });
@@ -69,7 +70,7 @@ export function StrydeDataProvider({ children }) {
       const householdId = memberRow.household_id;
       const [
         householdRes, periodsRes, incomeRes, billsRes, accountsRes, membersRes, categoriesRes, debtsRes,
-        skipRes, earlyRes, bpRes, transferRes,
+        skipRes, earlyRes, bpRes, transferRes, incomeOverrideRes,
       ] = await Promise.all([
           supabase.from("households").select("*").eq("id", householdId).maybeSingle(),
           supabase.from("pay_periods").select("*").eq("household_id", householdId).order("start_date"),
@@ -84,10 +85,15 @@ export function StrydeDataProvider({ children }) {
           supabase.from("income_early_payments").select("income_id, period_start").eq("user_id", user.id),
           supabase.from("bill_payments").select("bill_id, period_start, paid_date, paid_amount, is_paid").eq("user_id", user.id),
           supabase.from("period_transfers").select("period_start, row_key, amount").eq("user_id", user.id),
+          supabase.from("income_period_amounts").select("income_id, period_start, amount").eq("user_id", user.id),
         ]);
 
       const billPayments = {};
       (bpRes.data || []).forEach((r) => { billPayments[`${r.bill_id}-${r.period_start}`] = r; });
+
+      // Per-period income amount overrides (safe if the table isn't created yet).
+      const incomeOverrides = {};
+      (incomeOverrideRes.data || []).forEach((r) => { incomeOverrides[`${r.income_id}-${r.period_start}`] = Number(r.amount); });
 
       const periods = periodsRes.data || [];
       const today = localDateStr();
@@ -118,6 +124,7 @@ export function StrydeDataProvider({ children }) {
         billPayments,
         skippedBillPeriods: new Set((skipRes.data || []).map((r) => `${r.bill_id}-${r.period_start}`)),
         earlyPayments: new Set((earlyRes.data || []).map((r) => `${r.income_id}-${r.period_start}`)),
+        incomeOverrides,
         transfers: curPeriod ? toMap(transferRes.data, curPeriod.start_date) : {},
         nextTransfers: nextPeriod ? toMap(transferRes.data, nextPeriod.start_date) : {},
       });
@@ -191,6 +198,7 @@ export function StrydeDataProvider({ children }) {
       billPayments: state.billPayments,
       skippedBillPeriods: state.skippedBillPeriods,
       earlyPayments: state.earlyPayments,
+      incomeOverrides: state.incomeOverrides,
       transfers: state.transfers,
       // Variable (weekly) spending — groceries, gas, etc. Subtracted from each
       // period's End Balance by enrichBreakdown so mobile matches web.

@@ -14,6 +14,7 @@
 //   billPayments      { `${billId}-${periodStart}`: { is_paid, paid_amount } }
 //   skippedBillPeriods Set of `${billId}-${periodStart}`
 //   earlyPayments      Set of `${incomeId}-${periodStart}`  (income marked "Got Paid")
+//   incomeOverrides    { `${incomeId}-${periodStart}`: amount }  — per-period paycheck override
 //   transfers          { [accountId]: amount }  — WTMG transfers for the CURRENT period
 //   today              Date (defaults to now)
 
@@ -656,8 +657,16 @@ export function getBillsForEndBalance(item, ctx) {
  * Adds: startBalance, pendingIncome, billsDeducted, billsForEndBalance, endBalance, isCurrent.
  */
 export function enrichBreakdown(breakdown, ctx) {
-  const { accounts = [], billPayments = {}, skippedBillPeriods, earlyPayments, variableSpending } = ctx;
+  const { accounts = [], billPayments = {}, skippedBillPeriods, earlyPayments, variableSpending, incomeOverrides = {} } = ctx;
   const today = ctx.today ? new Date(ctx.today) : new Date();
+
+  // Per-period income amount: an override for this (income, period) if present,
+  // otherwise the planned amount. Lets a variable/hourly paycheck differ for one
+  // period without changing income.fixed_amount everywhere.
+  const incomeAmt = (inc, periodKey) => {
+    const ov = incomeOverrides[`${inc.id}-${periodKey}`];
+    return ov != null ? Number(ov) : (inc.fixed_amount || 0);
+  };
 
   let runningBalance = getPrimaryBalance(accounts);
   let runningSavings = getSavingsBalance(accounts);
@@ -677,10 +686,10 @@ export function enrichBreakdown(breakdown, ctx) {
             if (earlyPayments?.has(`${inc.id}-${periodKey}`)) return false;
             return inc.actualPayDate && new Date(inc.actualPayDate + "T12:00:00") > today;
           })
-          .reduce((sum, inc) => sum + (inc.fixed_amount || 0), 0)
+          .reduce((sum, inc) => sum + incomeAmt(inc, periodKey), 0)
       : item.incomeItems
           .filter((inc) => !earlyPayments?.has(`${inc.id}-${periodKey}`))
-          .reduce((sum, inc) => sum + (inc.fixed_amount || 0), 0);
+          .reduce((sum, inc) => sum + incomeAmt(inc, periodKey), 0);
 
     // Bills tile ("Bills Remaining"): unpaid amounts, minus skipped. This drops
     // as you pay — correct, it's what's still left to pay. Note it is NOT what the
@@ -740,7 +749,11 @@ export function enrichBreakdown(breakdown, ctx) {
  * but ends in the next (e.g. Jul 30 - Aug 12) belongs to next month.
  */
 export function getMonthlyProjection(rows, ctx) {
-  const { accounts = [], earlyPayments } = ctx;
+  const { accounts = [], earlyPayments, incomeOverrides = {} } = ctx;
+  const incomeAmt = (inc, periodKey) => {
+    const ov = incomeOverrides[`${inc.id}-${periodKey}`];
+    return ov != null ? Number(ov) : (inc.fixed_amount || 0);
+  };
   const today = ctx.today ? new Date(ctx.today) : new Date();
   const currentMonth = today.getMonth();
   const currentYear = today.getFullYear();
@@ -758,7 +771,7 @@ export function getMonthlyProjection(rows, ctx) {
       if (earlyPayments?.has(`${inc.id}-${inc._ps}`)) return false;
       return true;
     })
-    .reduce((sum, inc) => sum + (inc.fixed_amount || 0), 0);
+    .reduce((sum, inc) => sum + incomeAmt(inc, inc._ps), 0);
 
   // Bills Remaining — the simple, only rule: every unpaid (non-skipped) bill
   // whose DUE DATE is on or before the last day of this calendar month, from

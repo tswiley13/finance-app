@@ -587,6 +587,10 @@ function Dashboard() {
   const [plaidSyncing, setPlaidSyncing] = useState(false);
   const [plaidReconnectNeeded, setPlaidReconnectNeeded] = useState(false);
   const [earlyPayments, setEarlyPayments] = useState(new Set());
+  // Per-period income amount overrides, keyed `${income_id}-${period_start}`.
+  // Lets an hourly/variable paycheck differ from the planned amount for ONE
+  // pay period without changing income.fixed_amount everywhere.
+  const [incomeOverrides, setIncomeOverrides] = useState({});
   const [billPayments, setBillPayments] = useState({});
   const [plaidLastSynced, setPlaidLastSynced] = useState(() => {
     try {
@@ -742,6 +746,7 @@ function Dashboard() {
           earlyRes,
           bpRes,
           transferRes,
+          incomeOverrideRes,
         ] = await Promise.all([
           supabase
             .from("pay_periods")
@@ -801,6 +806,10 @@ function Dashboard() {
             .from("period_transfers")
             .select("row_key, amount, period_start")
             .eq("user_id", user.id),
+          supabase
+            .from("income_period_amounts")
+            .select("income_id, period_start, amount")
+            .eq("user_id", user.id),
         ]);
 
         setPayPeriods(periodsRes.data || []);
@@ -824,6 +833,15 @@ function Dashboard() {
         const earlyRows = earlyRes.data;
         if (earlyRows) {
           setEarlyPayments(new Set(earlyRows.map(r => `${r.income_id}-${r.period_start}`)));
+        }
+
+        // Per-period income amount overrides (safe if the table isn't created
+        // yet — the query just returns no data and overrides stay empty).
+        const overrideRows = incomeOverrideRes.data;
+        if (overrideRows) {
+          const ovMap = {};
+          overrideRows.forEach(r => { ovMap[`${r.income_id}-${r.period_start}`] = Number(r.amount); });
+          setIncomeOverrides(ovMap);
         }
 
         const bpRows = bpRes.data;
@@ -1438,6 +1456,43 @@ function Dashboard() {
       .eq("period_start", periodStart);
     if (error) return;
     setEarlyPayments(prev => { const n = new Set(prev); n.delete(key); return n; });
+  }
+
+  // The effective income amount for a given pay period: a per-period override
+  // if one was set (hourly/variable paycheck), otherwise the planned amount.
+  function getIncomeAmount(inc, periodStart) {
+    const ov = incomeOverrides[`${inc.id}-${periodStart}`];
+    return ov != null ? ov : (inc.fixed_amount || 0);
+  }
+
+  // Set an override for ONE pay period only (does not touch income.fixed_amount).
+  async function saveIncomePeriodAmount(incomeId, periodStart, newAmount) {
+    const key = `${incomeId}-${periodStart}`;
+    const parsed = parseFloat(newAmount);
+    if (parsed == null || isNaN(parsed) || parsed < 0) { setQuickEditIncomeId(null); return; }
+    const { error } = await supabase
+      .from("income_period_amounts")
+      .upsert(
+        { user_id: userId, income_id: incomeId, period_start: periodStart, amount: parsed },
+        { onConflict: "user_id,income_id,period_start" },
+      );
+    if (error) { console.log("Error saving income override:", error.message); }
+    else setIncomeOverrides(prev => ({ ...prev, [key]: parsed }));
+    setQuickEditIncomeId(null);
+    setQuickEditIncomeAmount("");
+  }
+
+  // Remove the override so this period falls back to the planned amount.
+  async function clearIncomePeriodAmount(incomeId, periodStart) {
+    const key = `${incomeId}-${periodStart}`;
+    const { error } = await supabase
+      .from("income_period_amounts")
+      .delete()
+      .eq("user_id", userId)
+      .eq("income_id", incomeId)
+      .eq("period_start", periodStart);
+    if (error) return;
+    setIncomeOverrides(prev => { const n = { ...prev }; delete n[key]; return n; });
   }
 
   function getRemainingIncomeThisMonth() {
@@ -2780,12 +2835,12 @@ function Dashboard() {
                 if (earlyPayments.has(`${inc.id}-${item.period.start_date}`)) return false;
                 return inc.actualPayDate && new Date(inc.actualPayDate + "T12:00:00") > today;
               })
-              .reduce((sum, inc) => sum + (inc.fixed_amount || 0), 0)
+              .reduce((sum, inc) => sum + getIncomeAmount(inc, item.period.start_date), 0)
           : item.incomeItems
               // For future periods, exclude income already received early so it isn't
               // double-counted (it's already in the current balance).
               .filter(inc => !earlyPayments.has(`${inc.id}-${item.period.start_date}`))
-              .reduce((sum, inc) => sum + (inc.fixed_amount || 0), 0);
+              .reduce((sum, inc) => sum + getIncomeAmount(inc, item.period.start_date), 0);
 
         const pStart = new Date(item.period.start_date + "T00:00:00");
         const pEnd = new Date(item.period.end_date + "T23:59:59");
@@ -2947,7 +3002,7 @@ function Dashboard() {
           if (earlyPayments.has(`${inc.id}-${inc._ps}`)) return false;
           return true;
         })
-        .reduce((sum, inc) => sum + (inc.fixed_amount || 0), 0);
+        .reduce((sum, inc) => sum + getIncomeAmount(inc, inc._ps), 0);
 
       // Bills Remaining — the one simple rule: every unpaid (non-skipped) bill
       // whose DUE DATE is on or before the last day of this calendar month,
@@ -3292,26 +3347,36 @@ function Dashboard() {
                           const isEarlyReceived = earlyPayments.has(epKey);
                           const isFuture = inc.actualPayDate && new Date(inc.actualPayDate + "T12:00:00") > new Date();
                           const isLast = j === item.incomeItems.length - 1;
+                          const curAmount = getIncomeAmount(inc, periodKey);
+                          const isAdjusted = incomeOverrides[epKey] != null;
+                          const amtColor = isEarlyReceived ? "#4ADE80" : isAdjusted ? "#FBBF24" : "#8B8FA8";
                           return (
                             <div key={inc.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: isLast ? "none" : "1px solid rgba(255,255,255,0.04)" }}>
                               <div>
                                 <div style={{ fontSize: "13px", color: isEarlyReceived ? "#4ADE80" : "#F0F6FC", fontWeight: "500" }}>
                                   {isEarlyReceived ? "✓ " : ""}{inc.name}
+                                  {isAdjusted && <span style={{ fontSize: "9px", background: "rgba(251,191,36,0.15)", color: "#FBBF24", border: "1px solid rgba(251,191,36,0.3)", borderRadius: "4px", padding: "1px 6px", marginLeft: "7px", fontWeight: "600", letterSpacing: "0.06em", textTransform: "uppercase" }}>Adjusted</span>}
                                 </div>
                                 <div style={{ fontSize: "11px", color: "#8B8FA8", marginTop: "2px" }}>
                                   {inc.actualPayDate ? fmtDate(inc.actualPayDate) : ""}
                                   {isEarlyReceived ? " · Received early" : ""}
+                                  {isAdjusted && (
+                                    <>
+                                      {" · "}Planned ${fmt(inc.fixed_amount || 0)}{" · "}
+                                      <button onClick={() => clearIncomePeriodAmount(inc.id, periodKey)} style={{ background: "none", border: "none", color: "#8B8FA8", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", padding: 0, textDecoration: "underline" }}>revert</button>
+                                    </>
+                                  )}
                                 </div>
                               </div>
                               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                                {quickEditIncomeId === inc.id ? (
+                                {quickEditIncomeId === epKey ? (
                                   <input
                                     type="number"
                                     value={quickEditIncomeAmount}
                                     onChange={(e) => setQuickEditIncomeAmount(e.target.value)}
-                                    onBlur={() => updateIncomeAmount(inc.id, quickEditIncomeAmount)}
+                                    onBlur={() => saveIncomePeriodAmount(inc.id, periodKey, quickEditIncomeAmount)}
                                     onKeyDown={(e) => {
-                                      if (e.key === "Enter") updateIncomeAmount(inc.id, quickEditIncomeAmount);
+                                      if (e.key === "Enter") saveIncomePeriodAmount(inc.id, periodKey, quickEditIncomeAmount);
                                       if (e.key === "Escape") setQuickEditIncomeId(null);
                                     }}
                                     autoFocus
@@ -3320,11 +3385,11 @@ function Dashboard() {
                                   />
                                 ) : (
                                   <span
-                                    onClick={() => { setQuickEditIncomeId(inc.id); setQuickEditIncomeAmount(inc.fixed_amount || 0); }}
-                                    title="Click to edit amount"
-                                    style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isEarlyReceived ? "#4ADE80" : "#8B8FA8", cursor: "pointer" }}
+                                    onClick={() => { setQuickEditIncomeId(epKey); setQuickEditIncomeAmount(curAmount); }}
+                                    title="Click to set this paycheck's amount for this pay period"
+                                    style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: amtColor, cursor: "pointer" }}
                                   >
-                                    +${fmt(inc.fixed_amount || 0)}
+                                    +${fmt(curAmount)}
                                   </span>
                                 )}
                                 {isEarlyReceived ? (

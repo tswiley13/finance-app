@@ -772,3 +772,32 @@ console.log("✓ planning-fields export tests passed");
 
   console.log("✓ savings budget tests passed");
 }
+
+// ── Per-period income amount overrides ────────────────────────────────────────
+{
+  // Baseline (no overrides) — a future period counts the full planned paycheck.
+  const baseRows = enrichBreakdown(getPayPeriodBreakdown(ctx), ctx);
+  const plannedPending = baseRows[1].pendingIncome;
+  assert.equal(Number(plannedPending.toFixed(2)), 2977, "planned pending income = fixed_amount");
+
+  // Override the Jul 16 paycheck to a bigger (overtime) amount for that period only.
+  const ovCtx = { ...ctx, incomeOverrides: { "pay-2026-07-16": 3500 } };
+  const ovRows = enrichBreakdown(getPayPeriodBreakdown(ovCtx), ovCtx);
+
+  assert.equal(Number(ovRows[1].pendingIncome.toFixed(2)), 3500,
+    "overridden period uses the override amount");
+  // Other periods are untouched by a single-period override.
+  assert.equal(Number(ovRows[2].pendingIncome.toFixed(2)), 2977,
+    "a different period still uses the planned amount");
+  // The extra $523 flows straight into that period's End Balance.
+  assert.equal(
+    Number((ovRows[1].endBalance - baseRows[1].endBalance).toFixed(2)), 523,
+    "End Balance rises by the override delta (3500 - 2977)");
+
+  // Monthly Income tile picks up the override too.
+  const ovProj = getMonthlyProjection(ovRows, ovCtx);
+  assert.equal(Number(ovProj.incomeThisMonth.toFixed(2)), 6477,
+    "Income This Month = 3500 (overridden Jul 16) + 2977 (Jul 30)");
+
+  console.log("✓ income override tests passed");
+}

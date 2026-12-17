@@ -109,7 +109,7 @@ Deno.serve(async (req) => {
     if (plaidDelErr) warnings.push(`Could not delete plaid_items: ${plaidDelErr.message}`);
 
     // 3. Delete this user's own per-user rows.
-    for (const table of ["bill_payments", "bill_skips", "income_early_payments", "period_transfers"]) {
+    for (const table of ["bill_payments", "bill_skips", "income_early_payments", "period_transfers", "income_period_amounts"]) {
       await admin.from(table).delete().eq("user_id", userId);
     }
 
