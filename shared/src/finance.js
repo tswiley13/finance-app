@@ -16,6 +16,7 @@
 //   earlyPayments      Set of `${incomeId}-${periodStart}`  (income marked "Got Paid")
 //   incomeOverrides    { `${incomeId}-${periodStart}`: amount }  — per-period paycheck override
 //   transfers          { [accountId]: amount }  — WTMG transfers for the CURRENT period
+//   nextTransfers      { [accountId]: amount }  — WTMG transfers pre-funded for the NEXT period
 //   today              Date (defaults to now)
 
 import { localDateStr, startOfToday } from "./dates.js";
@@ -599,21 +600,29 @@ export function isTransferBill(bill, accounts = []) {
  * For FUTURE periods no transfer is modelled and the running balance is the whole
  * money pool, so the bill itself is the outflow — always subtract it.
  */
-export function getBillsForEndBalance(item, ctx) {
-  const { accounts = [], billPayments = {}, skippedBillPeriods, transfers = {} } = ctx;
+export function getBillsForEndBalance(item, ctx, isNext = false) {
+  const { accounts = [], billPayments = {}, skippedBillPeriods, transfers = {}, nextTransfers = {} } = ctx;
   const periodKey = item.period.start_date;
   const isCurrent = item.isCurrentPeriod;
 
-  // CURRENT period only: unpaid totals per non-primary "bills" account. Money
-  // moved into these accounts (a WTMG transfer FROM primary) has already left
-  // the live primary balance, so only the still-unfunded remainder should be
-  // subtracted again. A partial transfer covers part of the total; whatever is
-  // left still has to come out of primary.
+  // Net the bills-account funding on the CURRENT period AND a pre-funded NEXT
+  // period. Money moved into a non-primary "bills" account (a WTMG transfer FROM
+  // primary) has already left the live primary balance — which seeds this
+  // period's START — so the individual bills must NOT be subtracted again, or
+  // they'd be double-counted. Only the still-unfunded remainder comes out of
+  // primary. Future periods beyond next: no transfer is modelled, so the bill
+  // itself is the outflow.
+  const netAcctPeriod = isCurrent || isNext;
+  const periodTransfers = isCurrent ? transfers : (isNext ? nextTransfers : {});
+
   const unpaidByAcct = {};
-  if (isCurrent) {
+  if (netAcctPeriod) {
     item.bills.forEach((b) => {
       if (isBillSkipped(skippedBillPeriods, b.id, periodKey)) return;
-      if (isBillPaidInPeriod(billPayments, b.id, periodKey)) return;
+      // Current period: a paid bill already left the live balance, skip it.
+      // Next period: "paid" doesn't mean the money left primary — only the
+      // funding transfer does — so count the full bill and net it below.
+      if (isCurrent && isBillPaidInPeriod(billPayments, b.id, periodKey)) return;
       if (!b.account_id) return;
       const acct = accounts.find((a) => a.id === b.account_id);
       if (!acct || acct.is_accumulating) return;
@@ -624,9 +633,10 @@ export function getBillsForEndBalance(item, ctx) {
   }
 
   // Direct outflow: bills paid from primary / no account, plus every bill on a
-  // FUTURE period (no transfer is modelled there — the bill itself is the
-  // outflow). Non-primary bills-account bills on the CURRENT period are handled
-  // by the per-account netting below, so they're skipped here.
+  // FUTURE period that isn't the pre-funded next one. Non-primary bills-account
+  // bills on the current/next period are handled by the per-account netting
+  // below, and items already paid/moved out on those periods are dropped (the
+  // money already left primary → this period's START).
   let total = item.bills
     .filter((b) => {
       if (isBillSkipped(skippedBillPeriods, b.id, periodKey)) return false;
@@ -635,16 +645,16 @@ export function getBillsForEndBalance(item, ctx) {
         const acct = accounts.find((a) => a.id === b.account_id);
         if (acct?.is_accumulating) return false;
         const isPrimary = acct?.is_primary && !acct?.is_accumulating;
-        if (!isPrimary && isCurrent) return false; // netted per-account below
+        if (!isPrimary && netAcctPeriod) return false; // netted per-account below
       }
       return true;
     })
     .reduce((sum, b) => sum + getBillPeriodCost(billPayments, b, periodKey), 0);
 
   // Add back only the un-transferred remainder of each bills account.
-  if (isCurrent) {
+  if (netAcctPeriod) {
     Object.keys(unpaidByAcct).forEach((acctId) => {
-      const transferred = transfers[acctId] || 0;
+      const transferred = periodTransfers[acctId] || 0;
       total += Math.max(0, unpaidByAcct[acctId] - transferred);
     });
   }
@@ -671,8 +681,14 @@ export function enrichBreakdown(breakdown, ctx) {
   let runningBalance = getPrimaryBalance(accounts);
   let runningSavings = getSavingsBalance(accounts);
 
+  // The period right after the current one — pre-funding it (moving money into a
+  // bills account early) must net the same way the current period does.
+  const curIdxBd = breakdown.findIndex((it) => it.isCurrentPeriod);
+  const nextPeriodStart = curIdxBd >= 0 ? breakdown[curIdxBd + 1]?.period?.start_date : null;
+
   return breakdown.map((item) => {
     const isCurrent = item.isCurrentPeriod;
+    const isNext = !!nextPeriodStart && item.period.start_date === nextPeriodStart;
     const startBalance = runningBalance;
     const savingsStart = runningSavings;
     const periodKey = item.period.start_date;
@@ -701,7 +717,7 @@ export function enrichBreakdown(breakdown, ctx) {
       .reduce((sum, b) => sum + ((b.amount || 0) - getBillPaidAmount(billPayments, b.id, periodKey)), 0);
     const billsDeducted = item.billsTotal - skippedUnpaid;
 
-    const billsForEndBalance = getBillsForEndBalance(item, ctx);
+    const billsForEndBalance = getBillsForEndBalance(item, ctx, isNext);
 
     // Variable spending (groceries, gas, …) — the day-to-day money that isn't a
     // scheduled bill. Subtracting it turns End Balance from a bills-only ceiling

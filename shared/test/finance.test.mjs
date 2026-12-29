@@ -801,3 +801,50 @@ console.log("✓ planning-fields export tests passed");
 
   console.log("✓ income override tests passed");
 }
+
+// ── Pre-funding the NEXT period must not double-count bills-account bills ──────
+{
+  // Accounts: primary (spending) + a non-primary "Bills" account the user funds
+  // by transfer. Bills live on the Bills account.
+  const accts = [
+    { id: "primary", name: "Spending", account_type: "checking", is_primary: true, current_balance: 1000 },
+    { id: "billsacct", name: "Wiley Bills", account_type: "checking", current_balance: 0 },
+  ];
+  const inc = [{ id: "pay", name: "Payroll", fixed_amount: 2000, frequency: "biweekly", next_pay_date: "2026-07-02" }];
+  const bil = [
+    { id: "rent", name: "Rent", amount: 1200, frequency: "monthly", due_day: 20, account_id: "billsacct" },
+  ];
+  const base = { payPeriods, income: inc, bills: bil, accounts: accts, billPayments: {},
+    skippedBillPeriods: new Set(), earlyPayments: new Set(), transfers: {}, today: TODAY };
+
+  // Baseline: next period (Jul 16-29) subtracts the $1200 bill directly.
+  const r0 = enrichBreakdown(getPayPeriodBreakdown(base), base);
+  const nextIdx = r0.findIndex((x) => x.period.start_date === "2026-07-16");
+  const endNoPrefund = r0[nextIdx].endBalance;
+
+  // Now the user PRE-FUNDS the next period: moves $1200 into the bills account,
+  // which drops their live primary balance to $-200 → lower START. Modelled as
+  // primary balance down by 1200 AND a nextTransfers entry for the bills acct.
+  const prefunded = {
+    ...base,
+    accounts: accts.map((a) => a.id === "primary" ? { ...a, current_balance: 1000 - 1200 } : a),
+    nextTransfers: { billsacct: 1200 },
+  };
+  const r1 = enrichBreakdown(getPayPeriodBreakdown(prefunded), prefunded);
+  const endPrefund = r1[nextIdx].endBalance;
+
+  // The End Balance must be UNCHANGED by pre-funding: the $1200 left primary once
+  // (via the transfer → lower START) and must not be subtracted again as a bill.
+  assert.equal(
+    Number(endPrefund.toFixed(2)), Number(endNoPrefund.toFixed(2)),
+    `pre-funding the next period must not change its End Balance (no double-count): ${endPrefund} vs ${endNoPrefund}`,
+  );
+
+  // Sanity: without the fix the pre-funded number would be $1200 lower.
+  assert.ok(
+    Math.abs(endPrefund - (endNoPrefund - 1200)) > 1,
+    "guard: pre-funded End Balance is NOT dragged down by the full bill again",
+  );
+
+  console.log("✓ next-period pre-funding (no double-count) tests passed");
+}

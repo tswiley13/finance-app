@@ -2897,11 +2897,22 @@ function Dashboard() {
         // the live primary balance, so only the still-unfunded remainder is
         // subtracted again. A partial transfer covers part of the total; the
         // rest still has to come out of primary.
+        // Net the bills-account funding on the current period AND a pre-funded
+        // next period. On the next period this is what stops a double-count:
+        // once you move money into the bills account (which lowers your live
+        // primary balance → this period's START), the individual bills must NOT
+        // be subtracted again — the transfer already took that money out.
+        const netAcctPeriod = isCurrent || isNext;
+        const periodTransfersMap = isCurrent ? transfers : (isNext ? nextTransfers : {});
+
         const unpaidTotalByAcct = {};
-        if (isCurrent) {
+        if (netAcctPeriod) {
           item.bills.forEach(b => {
             if (skippedBillPeriods.has(`${b.id}-${periodKey}`)) return;
-            if (isBillPaidInPeriod(b.id, periodKey)) return;
+            // Current period: a paid bill already left the live balance, skip it.
+            // Next period: "paid" doesn't mean the money left primary — only the
+            // funding transfer does — so count the full bill and net it below.
+            if (isCurrent && isBillPaidInPeriod(b.id, periodKey)) return;
             if (!b.account_id) return;
             const acct = accounts.find(a => a.id === b.account_id);
             if (!acct || acct.is_accumulating || acct.is_primary) return;
@@ -2910,8 +2921,10 @@ function Dashboard() {
         }
 
         // Direct outflow: primary / no-account bills, plus every bill on a FUTURE
-        // period. Non-primary bills-account bills on the CURRENT period are netted
-        // per-account below, so they're skipped here.
+        // period that ISN'T the (pre-funded) next one. Non-primary bills-account
+        // bills on the current/next period are netted per-account below, and
+        // bills already paid/moved out on the current/next period are dropped
+        // (the money already left the live primary balance → this period's START).
         let billsForEndBalance = item.bills
           .filter(b => {
             if (skippedBillPeriods.has(`${b.id}-${periodKey}`)) return false;
@@ -2920,16 +2933,16 @@ function Dashboard() {
               const acct = accounts.find(a => a.id === b.account_id);
               if (acct?.is_accumulating) return false;
               const isPrimary = acct?.is_primary && !acct?.is_accumulating;
-              if (!isPrimary && isCurrent) return false; // netted per-account below
+              if (!isPrimary && netAcctPeriod) return false; // netted per-account below
             }
             return true;
           })
           .reduce((sum, b) => sum + getBillPeriodCost(b, periodKey), 0);
 
         // Add back only the un-transferred remainder of each bills account.
-        if (isCurrent) {
+        if (netAcctPeriod) {
           Object.keys(unpaidTotalByAcct).forEach(acctId => {
-            const transferred = transfers[acctId] || 0;
+            const transferred = periodTransfersMap[acctId] || 0;
             billsForEndBalance += Math.max(0, unpaidTotalByAcct[acctId] - transferred);
           });
         }

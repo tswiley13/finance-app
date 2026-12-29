@@ -200,6 +200,7 @@ export function StrydeDataProvider({ children }) {
       earlyPayments: state.earlyPayments,
       incomeOverrides: state.incomeOverrides,
       transfers: state.transfers,
+      nextTransfers: state.nextTransfers,
       // Variable (weekly) spending — groceries, gas, etc. Subtracted from each
       // period's End Balance by enrichBreakdown so mobile matches web.
       variableSpending: state.household?.variable_spending,
