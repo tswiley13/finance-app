@@ -2102,6 +2102,24 @@ function Dashboard() {
     setTransfers(prev => { const next = { ...prev }; delete next[rowKey]; return next; });
   }
 
+  // Same as markMoveDone/unmarkMoveDone but for the NEXT period, so the user can
+  // pre-fund the upcoming period's bills account before it starts. Sets the exact
+  // amount (not additive) and reflects it in the nextTransfers map.
+  async function markMoveDoneNext(rowKey, amount, nextPeriodKey) {
+    if (!nextPeriodKey) return;
+    await supabase.from("period_transfers").upsert({
+      user_id: userId, period_start: nextPeriodKey, row_key: rowKey, amount,
+    }, { onConflict: "user_id,period_start,row_key" });
+    setNextTransfers(prev => ({ ...prev, [rowKey]: amount }));
+  }
+
+  async function unmarkMoveDoneNext(rowKey, nextPeriodKey) {
+    if (!nextPeriodKey) return;
+    await supabase.from("period_transfers")
+      .delete().eq("user_id", userId).eq("period_start", nextPeriodKey).eq("row_key", rowKey);
+    setNextTransfers(prev => { const next = { ...prev }; delete next[rowKey]; return next; });
+  }
+
   async function updateAccountBalance(accountId, newBalance) {
     const { error } = await supabase
       .from("accounts")
@@ -2821,8 +2839,14 @@ function Dashboard() {
 
       let runningBalance = primaryBalance;
       let runningSavings = savingsBalance;
+      // The pay period right after the current one — used to let the user
+      // pre-fund (mark "Move to cover this period's bills" transfers) before it
+      // starts, same as they can on the current period.
+      const curIdxBd = breakdown.findIndex((it) => it.isCurrentPeriod);
+      const nextPeriodStart = curIdxBd >= 0 ? breakdown[curIdxBd + 1]?.period?.start_date : null;
       const rows = breakdown.map((item) => {
         const isCurrent = item.isCurrentPeriod;
+        const isNext = !!nextPeriodStart && item.period.start_date === nextPeriodStart;
         const startBalance = runningBalance;
         const savingsStart = runningSavings;
 
@@ -2984,7 +3008,7 @@ function Dashboard() {
           fundingByAcct[b.account_id] = (fundingByAcct[b.account_id] || 0) + getBillPeriodCost(b, periodKey);
         });
 
-        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, savingsBudgetAdded: savingsBudget, endBalance, savingsStart, savingsEnd, isCurrent, billItems, budgetItems, fundingByAcct };
+        return { ...item, startBalance, pendingIncome, billsDeducted, billsForEndBalance, variableSpending, savingsBudgetAdded: savingsBudget, endBalance, savingsStart, savingsEnd, isCurrent, isNext, billItems, budgetItems, fundingByAcct };
       });
 
       // Monthly summary — based on current calendar month only
@@ -3529,11 +3553,21 @@ function Dashboard() {
                             <div style={{ marginTop: hasTransferRows ? "6px" : "0", paddingTop: hasTransferRows ? "8px" : "0", borderTop: hasTransferRows ? "1px dashed rgba(255,255,255,0.07)" : "none" }}>
                               <div style={{ fontSize: "10px", color: "#8B8FA8", marginBottom: "2px" }}>Move to cover this period's bills</div>
                               {fundingGroups.map((g, j) => {
-                                const moved = item.isCurrent ? Math.min(transfers[g.acctId] || 0, g.needed) : 0;
+                                // Interactive on the current period AND the next one
+                                // (so you can pre-fund before it starts). Each reads
+                                // and writes its own period's transfers map.
+                                const active = item.isCurrent || item.isNext;
+                                const movedMap = item.isCurrent ? transfers : (item.isNext ? nextTransfers : {});
+                                const moved = active ? Math.min(movedMap[g.acctId] || 0, g.needed) : 0;
                                 const remaining = Math.max(0, g.needed - moved);
                                 const isPartial = moved > 0;
-                                const done = item.isCurrent && remaining < 0.01;
+                                const done = active && remaining < 0.01;
                                 const isLast = j === fundingGroups.length - 1;
+                                // The same account funds both the current and next
+                                // period cards, so scope the inline-edit key by period.
+                                const fpKey = `${periodKey}-${g.acctId}`;
+                                const doMark = (amt) => item.isCurrent ? markMoveDone(g.acctId, amt, periodKey) : markMoveDoneNext(g.acctId, amt, periodKey);
+                                const doUnmark = () => item.isCurrent ? unmarkMoveDone(g.acctId, periodKey) : unmarkMoveDoneNext(g.acctId, periodKey);
                                 if (done) {
                                   return (
                                     <div key={g.acctId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: isLast ? "none" : "1px solid rgba(255,255,255,0.03)", opacity: 0.5 }}>
@@ -3543,7 +3577,7 @@ function Dashboard() {
                                       </div>
                                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                                         <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: "#5C6080", textDecoration: "line-through" }}>${fmt(moved)}</span>
-                                        <button onClick={() => unmarkMoveDone(g.acctId, periodKey)} style={{ background: "none", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "2px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "10px", fontFamily: "'Inter', sans-serif" }}>Undo</button>
+                                        <button onClick={doUnmark} style={{ background: "none", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "2px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "10px", fontFamily: "'Inter', sans-serif" }}>Undo</button>
                                       </div>
                                     </div>
                                   );
@@ -3560,19 +3594,19 @@ function Dashboard() {
                                       </div>
                                     </div>
                                     <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                      {fundingPartial === g.acctId ? (
+                                      {fundingPartial === fpKey ? (
                                         <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                                          <input type="text" inputMode="decimal" value={fundingPartialVal} onChange={(e) => setFundingPartialVal(e.target.value)} autoFocus placeholder="Amt moved" onKeyDown={(e) => { if (e.key === "Enter") { const add = parseFloat(fundingPartialVal) || 0; if (add > 0) markMoveDone(g.acctId, Math.min(g.needed, moved + add), periodKey); setFundingPartial(null); setFundingPartialVal(""); } if (e.key === "Escape") { setFundingPartial(null); setFundingPartialVal(""); } }} style={{ width: "90px", background: "#13111F", border: "1px solid rgba(56,189,248,0.4)", borderRadius: "5px", color: "#F0F6FC", padding: "3px 6px", fontSize: "11px", fontFamily: "'DM Mono', monospace", outline: "none" }} />
-                                          <button onClick={() => { const add = parseFloat(fundingPartialVal) || 0; if (add > 0) markMoveDone(g.acctId, Math.min(g.needed, moved + add), periodKey); setFundingPartial(null); setFundingPartialVal(""); }} style={{ background: "rgba(56,189,248,0.15)", border: "1px solid rgba(56,189,248,0.4)", color: "#38BDF8", padding: "3px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "600" }}>✓</button>
+                                          <input type="text" inputMode="decimal" value={fundingPartialVal} onChange={(e) => setFundingPartialVal(e.target.value)} autoFocus placeholder="Amt moved" onKeyDown={(e) => { if (e.key === "Enter") { const add = parseFloat(fundingPartialVal) || 0; if (add > 0) doMark(Math.min(g.needed, moved + add)); setFundingPartial(null); setFundingPartialVal(""); } if (e.key === "Escape") { setFundingPartial(null); setFundingPartialVal(""); } }} style={{ width: "90px", background: "#13111F", border: "1px solid rgba(56,189,248,0.4)", borderRadius: "5px", color: "#F0F6FC", padding: "3px 6px", fontSize: "11px", fontFamily: "'DM Mono', monospace", outline: "none" }} />
+                                          <button onClick={() => { const add = parseFloat(fundingPartialVal) || 0; if (add > 0) doMark(Math.min(g.needed, moved + add)); setFundingPartial(null); setFundingPartialVal(""); }} style={{ background: "rgba(56,189,248,0.15)", border: "1px solid rgba(56,189,248,0.4)", color: "#38BDF8", padding: "3px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "600" }}>✓</button>
                                           <button onClick={() => { setFundingPartial(null); setFundingPartialVal(""); }} style={{ background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", color: "#F87171", padding: "3px 8px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>✕</button>
                                         </div>
                                       ) : (
                                         <>
-                                          <span onClick={() => { if (item.isCurrent) { setFundingPartial(g.acctId); setFundingPartialVal(""); } }} title={item.isCurrent ? "Click to enter the amount you moved" : undefined} style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isPartial ? "#FBBF24" : "#38BDF8", cursor: item.isCurrent ? "pointer" : "default" }}>${fmt(item.isCurrent ? remaining : g.needed)}</span>
-                                          {item.isCurrent && (
+                                          <span onClick={() => { if (active) { setFundingPartial(fpKey); setFundingPartialVal(""); } }} title={active ? "Click to enter the amount you moved" : undefined} style={{ fontFamily: "'DM Mono', monospace", fontSize: "13px", color: isPartial ? "#FBBF24" : "#38BDF8", cursor: active ? "pointer" : "default" }}>${fmt(active ? remaining : g.needed)}</span>
+                                          {active && (
                                             <div style={{ display: "flex", gap: "4px" }}>
-                                              <button onClick={() => markMoveDone(g.acctId, g.needed, periodKey)} style={{ background: "rgba(56,189,248,0.1)", border: "1px solid rgba(56,189,248,0.3)", color: "#38BDF8", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "500" }}>Transferred</button>
-                                              <button onClick={() => { setFundingPartial(g.acctId); setFundingPartialVal(""); }} style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.3)", color: "#FBBF24", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>{isPartial ? "More" : "Partial"}</button>
+                                              <button onClick={() => doMark(g.needed)} style={{ background: "rgba(56,189,248,0.1)", border: "1px solid rgba(56,189,248,0.3)", color: "#38BDF8", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif", fontWeight: "500" }}>Transferred</button>
+                                              <button onClick={() => { setFundingPartial(fpKey); setFundingPartialVal(""); }} style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.3)", color: "#FBBF24", padding: "3px 10px", borderRadius: "5px", cursor: "pointer", fontSize: "11px", fontFamily: "'Inter', sans-serif" }}>{isPartial ? "More" : "Partial"}</button>
                                             </div>
                                           )}
                                         </>
